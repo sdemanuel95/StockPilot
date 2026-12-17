@@ -1,0 +1,9 @@
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/stockpilot}
+    username: ${DB_USERNAME:stockpilot}
+    password: ${DB_PASSWORD:stockpilot}
+
+logging:
+  level:
+    com.stockpilot: DEBUG
