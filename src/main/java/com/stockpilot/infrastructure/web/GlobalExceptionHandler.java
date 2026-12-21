@@ -2,6 +2,8 @@ package com.stockpilot.infrastructure.web;
 
 import com.stockpilot.catalog.service.DuplicateSkuException;
 import com.stockpilot.catalog.service.ProductNotFoundException;
+import com.stockpilot.customer.service.CustomerNotFoundException;
+import com.stockpilot.customer.service.DuplicateCustomerEmailException;
 import com.stockpilot.inventory.service.InsufficientStockException;
 import com.stockpilot.inventory.service.InventoryStockAlreadyExistsException;
 import com.stockpilot.inventory.service.InventoryStockNotFoundException;
@@ -33,6 +35,16 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(DuplicateSkuException.class)
     public ResponseEntity<ApiErrorResponse> handleDuplicateSku(DuplicateSkuException ex, HttpServletRequest request) {
         return build(HttpStatus.CONFLICT, "DUPLICATE_SKU", ex.getMessage(), request, List.of());
+    }
+
+    @ExceptionHandler(CustomerNotFoundException.class)
+    public ResponseEntity<ApiErrorResponse> handleCustomerNotFound(CustomerNotFoundException ex, HttpServletRequest request) {
+        return build(HttpStatus.NOT_FOUND, "CUSTOMER_NOT_FOUND", ex.getMessage(), request, List.of());
+    }
+
+    @ExceptionHandler(DuplicateCustomerEmailException.class)
+    public ResponseEntity<ApiErrorResponse> handleDuplicateCustomerEmail(DuplicateCustomerEmailException ex, HttpServletRequest request) {
+        return build(HttpStatus.CONFLICT, "DUPLICATE_CUSTOMER_EMAIL", ex.getMessage(), request, List.of());
     }
 
     @ExceptionHandler(InventoryStockNotFoundException.class)
