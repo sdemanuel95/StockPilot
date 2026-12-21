@@ -4,19 +4,21 @@ StockPilot is an enterprise-oriented order and inventory management API for a fi
 
 ## Current Status
 
-**Stage:** Catalog vertical slice (in progress)
+**Stage:** Catalog + Inventory vertical slices
 
 Implemented:
 - Spring Boot application skeleton (Java 21, Maven)
 - Modular monolith package structure by business domain
 - PostgreSQL configuration via environment variables
-- Flyway migrations (baseline + catalog schema)
+- Flyway migrations (baseline + catalog + inventory schema)
 - Docker Compose configuration for local PostgreSQL
 - Health endpoint: `GET /api/v1/health` (+ Actuator health)
 - Catalog module: Product CRUD API (`/api/v1/products`) with DTO validation, pagination, and a consistent API error contract
+- Inventory module: stock initialization, adjustment, and lookup by product (`/api/v1/inventory/stocks`)
+- OpenAPI UI (springdoc)
 - Automated tests: unit, web-slice, and Testcontainers-based PostgreSQL integration
 
-Not implemented yet (planned): inventory stock/adjustments, customer/order domains, authentication/authorization (Spring Security/JWT), OpenAPI docs, messaging, caching, and distributed-system concerns.
+Not implemented yet (planned): customer/order domains, authentication/authorization (Spring Security/JWT), richer stock movement history, messaging, caching, and distributed-system concerns.
 
 ## Technology Stack
 
@@ -29,6 +31,7 @@ Not implemented yet (planned): inventory stock/adjustments, customer/order domai
 - PostgreSQL
 - Flyway
 - Spring Boot Actuator
+- springdoc-openapi
 - JUnit 5 / Mockito / Testcontainers
 - Docker & Docker Compose
 
@@ -41,7 +44,7 @@ com.stockpilot
 ├── StockPilotApplication.java
 ├── shared/            # Cross-cutting shared concerns (configuration, etc.)
 ├── catalog/           # Product catalog domain (implemented)
-├── inventory/         # Inventory management domain (planned)
+├── inventory/         # Inventory stock domain (implemented)
 ├── customer/          # Customer domain (planned)
 ├── order/             # Order management domain (planned)
 └── infrastructure/    # Technical adapters (web, error handling, etc.)
@@ -117,6 +120,11 @@ curl http://localhost:8080/api/v1/health
 curl http://localhost:8080/actuator/health
 ```
 
+### OpenAPI
+
+- Swagger UI: `http://localhost:8080/swagger-ui/index.html`
+- OpenAPI JSON: `http://localhost:8080/v3/api-docs`
+
 ### Products (`/api/v1/products`)
 
 Create a product:
@@ -143,6 +151,30 @@ curl -X PUT http://localhost:8080/api/v1/products/{id} \
 curl -X DELETE http://localhost:8080/api/v1/products/{id}
 ```
 
+### Inventory Stock (`/api/v1/inventory/stocks`)
+
+Initialize stock for an existing product:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/inventory/stocks \
+  -H "Content-Type: application/json" \
+  -d '{"productId":"<product-uuid>","initialQuantity":100}'
+```
+
+Adjust stock (positive or negative delta):
+
+```bash
+curl -X POST http://localhost:8080/api/v1/inventory/stocks/{productId}/adjustments \
+  -H "Content-Type: application/json" \
+  -d '{"delta":-5,"reason":"sale"}'
+```
+
+Get stock by product:
+
+```bash
+curl http://localhost:8080/api/v1/inventory/stocks/{productId}
+```
+
 Validation and business errors return a structured error response (`code`, `message`, `details`, `path`, `timestamp`).
 
 ## Running Tests
@@ -163,10 +195,11 @@ mvn clean package
 
 - [x] Project foundation and health endpoint
 - [x] Catalog module: product management (CRUD, validation, pagination)
-- [ ] Inventory module: stock tracking and adjustments
+- [x] Inventory module: stock initialization and adjustments
 - [ ] Customer module: customer management
 - [ ] Order module: order lifecycle and business rules
-- [ ] Stable pagination response contract / OpenAPI documentation
+- [ ] Stock movement history / audit trail
+- [ ] OpenAPI refinements and explicit API contracts
 - [ ] CI pipeline (GitHub Actions)
 - [ ] Observability (metrics, structured logging)
 - [ ] Security (Spring Security, JWT) — later stage

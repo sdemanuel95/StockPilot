@@ -2,6 +2,9 @@ package com.stockpilot.infrastructure.web;
 
 import com.stockpilot.catalog.service.DuplicateSkuException;
 import com.stockpilot.catalog.service.ProductNotFoundException;
+import com.stockpilot.inventory.service.InsufficientStockException;
+import com.stockpilot.inventory.service.InventoryStockAlreadyExistsException;
+import com.stockpilot.inventory.service.InventoryStockNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
@@ -23,13 +26,28 @@ public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(ProductNotFoundException.class)
-    public ResponseEntity<ApiErrorResponse> handleNotFound(ProductNotFoundException ex, HttpServletRequest request) {
+    public ResponseEntity<ApiErrorResponse> handleProductNotFound(ProductNotFoundException ex, HttpServletRequest request) {
         return build(HttpStatus.NOT_FOUND, "PRODUCT_NOT_FOUND", ex.getMessage(), request, List.of());
     }
 
     @ExceptionHandler(DuplicateSkuException.class)
     public ResponseEntity<ApiErrorResponse> handleDuplicateSku(DuplicateSkuException ex, HttpServletRequest request) {
         return build(HttpStatus.CONFLICT, "DUPLICATE_SKU", ex.getMessage(), request, List.of());
+    }
+
+    @ExceptionHandler(InventoryStockNotFoundException.class)
+    public ResponseEntity<ApiErrorResponse> handleStockNotFound(InventoryStockNotFoundException ex, HttpServletRequest request) {
+        return build(HttpStatus.NOT_FOUND, "INVENTORY_STOCK_NOT_FOUND", ex.getMessage(), request, List.of());
+    }
+
+    @ExceptionHandler(InventoryStockAlreadyExistsException.class)
+    public ResponseEntity<ApiErrorResponse> handleStockAlreadyExists(InventoryStockAlreadyExistsException ex, HttpServletRequest request) {
+        return build(HttpStatus.CONFLICT, "INVENTORY_STOCK_ALREADY_EXISTS", ex.getMessage(), request, List.of());
+    }
+
+    @ExceptionHandler(InsufficientStockException.class)
+    public ResponseEntity<ApiErrorResponse> handleInsufficientStock(InsufficientStockException ex, HttpServletRequest request) {
+        return build(HttpStatus.CONFLICT, "INSUFFICIENT_STOCK", ex.getMessage(), request, List.of());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

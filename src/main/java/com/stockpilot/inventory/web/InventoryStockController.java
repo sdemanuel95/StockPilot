@@ -1,0 +1,48 @@
+package com.stockpilot.inventory.web;
+
+import com.stockpilot.inventory.domain.InventoryStock;
+import com.stockpilot.inventory.service.InventoryStockService;
+import jakarta.validation.Valid;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.util.UriComponentsBuilder;
+
+import java.net.URI;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/v1/inventory/stocks")
+public class InventoryStockController {
+
+    private final InventoryStockService inventoryStockService;
+
+    public InventoryStockController(InventoryStockService inventoryStockService) {
+        this.inventoryStockService = inventoryStockService;
+    }
+
+    @PostMapping
+    public ResponseEntity<InventoryStockResponse> initialize(@Valid @RequestBody InitializeStockRequest request,
+                                                             UriComponentsBuilder uriBuilder) {
+        InventoryStock created = inventoryStockService.initialize(request);
+        URI location = uriBuilder.path("/api/v1/inventory/stocks/{productId}")
+                .buildAndExpand(created.getProductId()).toUri();
+        return ResponseEntity.created(location).body(InventoryStockResponse.from(created));
+    }
+
+    @GetMapping("/{productId}")
+    public ResponseEntity<InventoryStockResponse> getByProductId(@PathVariable UUID productId) {
+        return ResponseEntity.ok(InventoryStockResponse.from(inventoryStockService.getByProductId(productId)));
+    }
+
+    @PostMapping("/{productId}/adjustments")
+    public ResponseEntity<InventoryStockResponse> adjust(@PathVariable UUID productId,
+                                                         @Valid @RequestBody AdjustStockRequest request) {
+        InventoryStock updated = inventoryStockService.adjust(productId, request);
+        return ResponseEntity.ok(InventoryStockResponse.from(updated));
+    }
+}
