@@ -4,21 +4,24 @@ StockPilot is an enterprise-oriented order and inventory management API for a fi
 
 ## Current Status
 
-**Stage:** Catalog + Inventory vertical slices
+**Stage:** Catalog + Inventory + Customer + Order vertical slices
 
 Implemented:
 - Spring Boot application skeleton (Java 21, Maven)
 - Modular monolith package structure by business domain
 - PostgreSQL configuration via environment variables
-- Flyway migrations (baseline + catalog + inventory schema)
+- Flyway migrations (baseline + catalog + inventory + customer + order schema)
 - Docker Compose configuration for local PostgreSQL
 - Health endpoint: `GET /api/v1/health` (+ Actuator health)
 - Catalog module: Product CRUD API (`/api/v1/products`) with DTO validation, pagination, and a consistent API error contract
 - Inventory module: stock initialization, adjustment, and lookup by product (`/api/v1/inventory/stocks`)
+- Customer module: customer CRUD API (`/api/v1/customers`) with unique email validation and pagination
+- Order module: order creation, confirmation, cancellation, stock reservation/restoration, and price snapshots (`/api/v1/orders`)
 - OpenAPI UI (springdoc)
+- GitHub Actions CI (`mvn -B verify` on push/PR to `main`)
 - Automated tests: unit, web-slice, and Testcontainers-based PostgreSQL integration
 
-Not implemented yet (planned): customer/order domains, authentication/authorization (Spring Security/JWT), richer stock movement history, messaging, caching, and distributed-system concerns.
+Not implemented yet (planned): authentication/authorization (Spring Security/JWT), richer stock movement history, messaging, caching, observability refinements, and distributed-system concerns.
 
 ## Technology Stack
 
@@ -45,8 +48,8 @@ com.stockpilot
 ├── shared/            # Cross-cutting shared concerns (configuration, etc.)
 ├── catalog/           # Product catalog domain (implemented)
 ├── inventory/         # Inventory stock domain (implemented)
-├── customer/          # Customer domain (planned)
-├── order/             # Order management domain (planned)
+├── customer/          # Customer domain (implemented)
+├── order/             # Order management domain (implemented)
 └── infrastructure/    # Technical adapters (web, error handling, etc.)
 ```
 
@@ -175,6 +178,39 @@ Get stock by product:
 curl http://localhost:8080/api/v1/inventory/stocks/{productId}
 ```
 
+### Customers (`/api/v1/customers`)
+
+```bash
+curl -X POST http://localhost:8080/api/v1/customers \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Acme Corp","email":"buyer@acme.com","phone":"+54 11 5555"}'
+
+curl "http://localhost:8080/api/v1/customers?page=0&size=20&sort=name,asc"
+curl http://localhost:8080/api/v1/customers/{id}
+curl -X PUT http://localhost:8080/api/v1/customers/{id} \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Acme Inc","email":"buyer@acme.com","phone":"","status":"INACTIVE"}'
+curl -X DELETE http://localhost:8080/api/v1/customers/{id}
+```
+
+### Orders (`/api/v1/orders`)
+
+An order starts as `CREATED`. Confirming it atomically checks and deducts stock for every item. Cancelling a confirmed order restores stock. Product price, SKU and name are snapshotted on the order items.
+
+```bash
+curl -X POST http://localhost:8080/api/v1/orders \
+  -H "Content-Type: application/json" \
+  -d '{"customerId":"<customer-uuid>","items":[{"productId":"<product-uuid>","quantity":3}]}'
+
+curl http://localhost:8080/api/v1/orders/{id}
+curl "http://localhost:8080/api/v1/orders?page=0&size=20"
+
+curl -X POST http://localhost:8080/api/v1/orders/{id}/confirm
+curl -X POST http://localhost:8080/api/v1/orders/{id}/cancel
+```
+
+Order business rules: only active customers and active products can be used, duplicate products in one order are rejected, insufficient stock returns `INSUFFICIENT_STOCK`, and invalid state transitions return `INVALID_ORDER_STATE`.
+
 Validation and business errors return a structured error response (`code`, `message`, `details`, `path`, `timestamp`).
 
 ## Running Tests
@@ -196,11 +232,11 @@ mvn clean package
 - [x] Project foundation and health endpoint
 - [x] Catalog module: product management (CRUD, validation, pagination)
 - [x] Inventory module: stock initialization and adjustments
-- [ ] Customer module: customer management
-- [ ] Order module: order lifecycle and business rules
+- [x] Customer module: customer management
+- [x] Order module: order lifecycle and business rules
 - [ ] Stock movement history / audit trail
 - [ ] OpenAPI refinements and explicit API contracts
-- [ ] CI pipeline (GitHub Actions)
+- [x] CI pipeline (GitHub Actions)
 - [ ] Observability (metrics, structured logging)
 - [ ] Security (Spring Security, JWT) — later stage
 - [ ] Messaging / caching / distributed concerns — later stage

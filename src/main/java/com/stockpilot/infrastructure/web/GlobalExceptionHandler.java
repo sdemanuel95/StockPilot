@@ -7,6 +7,10 @@ import com.stockpilot.customer.service.DuplicateCustomerEmailException;
 import com.stockpilot.inventory.service.InsufficientStockException;
 import com.stockpilot.inventory.service.InventoryStockAlreadyExistsException;
 import com.stockpilot.inventory.service.InventoryStockNotFoundException;
+import com.stockpilot.order.service.CustomerNotActiveException;
+import com.stockpilot.order.service.InvalidOrderException;
+import com.stockpilot.order.service.InvalidOrderStateException;
+import com.stockpilot.order.service.OrderNotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
@@ -60,6 +64,26 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(InsufficientStockException.class)
     public ResponseEntity<ApiErrorResponse> handleInsufficientStock(InsufficientStockException ex, HttpServletRequest request) {
         return build(HttpStatus.CONFLICT, "INSUFFICIENT_STOCK", ex.getMessage(), request, List.of());
+    }
+
+    @ExceptionHandler(OrderNotFoundException.class)
+    public ResponseEntity<ApiErrorResponse> handleOrderNotFound(OrderNotFoundException ex, HttpServletRequest request) {
+        return build(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", ex.getMessage(), request, List.of());
+    }
+
+    @ExceptionHandler(InvalidOrderException.class)
+    public ResponseEntity<ApiErrorResponse> handleInvalidOrder(InvalidOrderException ex, HttpServletRequest request) {
+        return build(HttpStatus.BAD_REQUEST, "INVALID_ORDER", ex.getMessage(), request, List.of());
+    }
+
+    @ExceptionHandler(InvalidOrderStateException.class)
+    public ResponseEntity<ApiErrorResponse> handleInvalidOrderState(InvalidOrderStateException ex, HttpServletRequest request) {
+        return build(HttpStatus.CONFLICT, "INVALID_ORDER_STATE", ex.getMessage(), request, List.of());
+    }
+
+    @ExceptionHandler(CustomerNotActiveException.class)
+    public ResponseEntity<ApiErrorResponse> handleCustomerNotActive(CustomerNotActiveException ex, HttpServletRequest request) {
+        return build(HttpStatus.CONFLICT, "CUSTOMER_NOT_ACTIVE", ex.getMessage(), request, List.of());
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)
