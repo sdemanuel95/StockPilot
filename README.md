@@ -4,19 +4,19 @@ StockPilot is an enterprise-oriented order and inventory management API for a fi
 
 ## Current Status
 
-**Stage:** Initial foundation (bootstrap)
+**Stage:** Catalog vertical slice (in progress)
 
-Implemented in this stage:
+Implemented:
 - Spring Boot application skeleton (Java 21, Maven)
 - Modular monolith package structure by business domain
 - PostgreSQL configuration via environment variables
-- Flyway baseline migration setup
+- Flyway migrations (baseline + catalog schema)
 - Docker Compose configuration for local PostgreSQL
-- Health endpoint: `GET /api/v1/health`
-- Actuator health endpoint exposure
-- Basic web-layer test for the health endpoint
+- Health endpoint: `GET /api/v1/health` (+ Actuator health)
+- Catalog module: Product CRUD API (`/api/v1/products`) with DTO validation, pagination, and a consistent API error contract
+- Automated tests: unit, web-slice, and Testcontainers-based PostgreSQL integration
 
-Not implemented yet (planned for later stages): catalog, inventory, customer, and order business logic; security (Spring Security/JWT); messaging; caching; and distributed-system concerns.
+Not implemented yet (planned): inventory stock/adjustments, customer/order domains, authentication/authorization (Spring Security/JWT), OpenAPI docs, messaging, caching, and distributed-system concerns.
 
 ## Technology Stack
 
@@ -29,7 +29,7 @@ Not implemented yet (planned for later stages): catalog, inventory, customer, an
 - PostgreSQL
 - Flyway
 - Spring Boot Actuator
-- JUnit 5 / Mockito
+- JUnit 5 / Mockito / Testcontainers
 - Docker & Docker Compose
 
 ## Architecture Overview
@@ -40,15 +40,15 @@ StockPilot follows a **Modular Monolith** architecture. Code is organized by bus
 com.stockpilot
 ├── StockPilotApplication.java
 ├── shared/            # Cross-cutting shared concerns (configuration, etc.)
-├── catalog/           # Product catalog domain (planned)
+├── catalog/           # Product catalog domain (implemented)
 ├── inventory/         # Inventory management domain (planned)
 ├── customer/          # Customer domain (planned)
 ├── order/             # Order management domain (planned)
-└── infrastructure/    # Technical adapters (web, persistence wiring, etc.)
+└── infrastructure/    # Technical adapters (web, error handling, etc.)
 ```
 
 Guiding principles:
-- Domain modules own their controllers, services, repositories, entities, DTOs, and rules as they are added.
+- Domain modules own their controllers, services, repositories, entities, DTOs, and rules.
 - No premature microservices or unnecessary abstractions.
 - DTOs are used at API boundaries; JPA entities are not exposed directly.
 - Database schema changes are managed exclusively through Flyway migrations.
@@ -57,7 +57,7 @@ Guiding principles:
 
 - Java 21 (JDK)
 - Maven 3.9+
-- Docker and Docker Compose (for local PostgreSQL)
+- Docker and Docker Compose (for local PostgreSQL and integration tests)
 
 ## Configuration
 
@@ -81,11 +81,6 @@ The application reads configuration from environment variables with sensible loc
 
 ```bash
 docker compose up -d
-```
-
-This starts a PostgreSQL 16 container with a persistent volume and a health check. Verify it is ready:
-
-```bash
 docker compose ps
 ```
 
@@ -113,35 +108,50 @@ mvn spring-boot:run -Dspring-boot.run.profiles=local
 
 The API will be available at `http://localhost:8080` by default.
 
-## Health Endpoint
+## API Endpoints
 
-Request:
+### Health
 
 ```bash
 curl http://localhost:8080/api/v1/health
-```
-
-Example response (`200 OK`):
-
-```json
-{
-  "status": "UP",
-  "application": "StockPilot is running",
-  "timestamp": "2026-12-14T10:15:30.123456Z"
-}
-```
-
-Spring Boot Actuator health is also exposed at:
-
-```bash
 curl http://localhost:8080/actuator/health
 ```
+
+### Products (`/api/v1/products`)
+
+Create a product:
+
+```bash
+curl -X POST http://localhost:8080/api/v1/products \
+  -H "Content-Type: application/json" \
+  -d '{"sku":"SKU-100","name":"Steel Bolt","description":"M8 bolt","unitPrice":1.25}'
+```
+
+List products (paged):
+
+```bash
+curl "http://localhost:8080/api/v1/products?page=0&size=20&sort=name,asc"
+```
+
+Get / update / delete:
+
+```bash
+curl http://localhost:8080/api/v1/products/{id}
+curl -X PUT http://localhost:8080/api/v1/products/{id} \
+  -H "Content-Type: application/json" \
+  -d '{"sku":"SKU-100","name":"Steel Bolt","description":"M8 bolt","unitPrice":1.30,"status":"ACTIVE"}'
+curl -X DELETE http://localhost:8080/api/v1/products/{id}
+```
+
+Validation and business errors return a structured error response (`code`, `message`, `details`, `path`, `timestamp`).
 
 ## Running Tests
 
 ```bash
 mvn test
 ```
+
+Integration tests use Testcontainers and require a working Docker environment.
 
 ## Build
 
@@ -151,13 +161,13 @@ mvn clean package
 
 ## Roadmap
 
-- [ ] Catalog module: product management (CRUD, validation, pagination)
+- [x] Project foundation and health endpoint
+- [x] Catalog module: product management (CRUD, validation, pagination)
 - [ ] Inventory module: stock tracking and adjustments
 - [ ] Customer module: customer management
 - [ ] Order module: order lifecycle and business rules
-- [ ] Global error handling and API error contract
-- [ ] Integration tests with Testcontainers
-- [ ] API documentation (OpenAPI)
+- [ ] Stable pagination response contract / OpenAPI documentation
+- [ ] CI pipeline (GitHub Actions)
 - [ ] Observability (metrics, structured logging)
 - [ ] Security (Spring Security, JWT) — later stage
 - [ ] Messaging / caching / distributed concerns — later stage
