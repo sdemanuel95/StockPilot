@@ -1,10 +1,10 @@
 package com.stockpilot.inventory.service;
 
-import com.stockpilot.catalog.repository.ProductRepository;
 import com.stockpilot.catalog.service.ProductNotFoundException;
-import com.stockpilot.inventory.domain.InventoryStock;
-import com.stockpilot.inventory.repository.InventoryStockRepository;
+import com.stockpilot.inventory.domain.InventoryBalance;
 import com.stockpilot.inventory.web.AdjustStockRequest;
+import com.stockpilot.inventory.web.AdjustmentRequest;
+import com.stockpilot.inventory.web.InitializeInventoryRequest;
 import com.stockpilot.inventory.web.InitializeStockRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,13 +13,12 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Instant;
-import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.Mockito.never;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -27,63 +26,66 @@ import static org.mockito.Mockito.when;
 class InventoryStockServiceTest {
 
     @Mock
-    private InventoryStockRepository inventoryStockRepository;
-
-    @Mock
-    private ProductRepository productRepository;
+    private InventoryService inventoryService;
 
     private InventoryStockService service;
 
     @BeforeEach
     void setUp() {
-        service = new InventoryStockService(inventoryStockRepository, productRepository);
+        service = new InventoryStockService(inventoryService);
     }
 
     @Test
-    void initializeCreatesStockForExistingProduct() {
+    void initializeDelegatesToInventoryService() {
         UUID productId = UUID.randomUUID();
-        InitializeStockRequest request = new InitializeStockRequest(productId, 10);
-        when(productRepository.existsById(productId)).thenReturn(true);
-        when(inventoryStockRepository.existsByProductId(productId)).thenReturn(false);
-        when(inventoryStockRepository.save(any(InventoryStock.class))).thenAnswer(inv -> inv.getArgument(0));
+        InventoryBalance balance = new InventoryBalance(UUID.randomUUID(), productId, 10, Instant.now(), Instant.now());
+        when(inventoryService.initialize(eq(productId), any(InitializeInventoryRequest.class))).thenReturn(balance);
 
-        InventoryStock result = service.initialize(request);
+        InventoryBalance result = service.initialize(new InitializeStockRequest(productId, 10));
 
         assertThat(result.getProductId()).isEqualTo(productId);
         assertThat(result.getQuantityOnHand()).isEqualTo(10);
-        verify(inventoryStockRepository).save(any(InventoryStock.class));
+        verify(inventoryService).initialize(eq(productId), any(InitializeInventoryRequest.class));
     }
 
     @Test
-    void initializeRejectsUnknownProduct() {
+    void initializeMapsAlreadyInitialized() {
         UUID productId = UUID.randomUUID();
-        when(productRepository.existsById(productId)).thenReturn(false);
+        when(inventoryService.initialize(eq(productId), any(InitializeInventoryRequest.class)))
+                .thenThrow(new InventoryAlreadyInitializedException(productId.toString()));
 
-        assertThatThrownBy(() -> service.initialize(new InitializeStockRequest(productId, 0)))
-                .isInstanceOf(ProductNotFoundException.class);
-
-        verify(inventoryStockRepository, never()).save(any());
+        assertThatThrownBy(() -> service.initialize(new InitializeStockRequest(productId, 1)))
+                .isInstanceOf(InventoryStockAlreadyExistsException.class);
     }
 
     @Test
-    void adjustRejectsNegativeResult() {
+    void getByProductIdMapsNotInitialized() {
         UUID productId = UUID.randomUUID();
-        InventoryStock stock = new InventoryStock(UUID.randomUUID(), productId, 2, Instant.now(), Instant.now());
-        when(inventoryStockRepository.findByProductId(productId)).thenReturn(Optional.of(stock));
+        when(inventoryService.getBalance(productId)).thenThrow(new InventoryNotInitializedException(productId.toString()));
 
-        assertThatThrownBy(() -> service.adjust(productId, new AdjustStockRequest(-3, "sale")))
-                .isInstanceOf(InsufficientStockException.class);
+        assertThatThrownBy(() -> service.getByProductId(productId))
+                .isInstanceOf(InventoryStockNotFoundException.class);
     }
 
     @Test
-    void adjustUpdatesQuantity() {
+    void adjustDelegatesPositiveDeltaAsIncrease() {
         UUID productId = UUID.randomUUID();
-        InventoryStock stock = new InventoryStock(UUID.randomUUID(), productId, 5, Instant.now(), Instant.now());
-        when(inventoryStockRepository.findByProductId(productId)).thenReturn(Optional.of(stock));
-        when(inventoryStockRepository.save(any(InventoryStock.class))).thenAnswer(inv -> inv.getArgument(0));
+        InventoryBalance balance = new InventoryBalance(UUID.randomUUID(), productId, 8, Instant.now(), Instant.now());
+        when(inventoryService.adjust(eq(productId), any(AdjustmentRequest.class))).thenReturn(balance);
 
-        InventoryStock result = service.adjust(productId, new AdjustStockRequest(3, "restock"));
+        InventoryBalance result = service.adjust(productId, new AdjustStockRequest(3, "restock"));
 
         assertThat(result.getQuantityOnHand()).isEqualTo(8);
+        verify(inventoryService).adjust(eq(productId), any(AdjustmentRequest.class));
+    }
+
+    @Test
+    void adjustPropagatesProductNotFound() {
+        UUID productId = UUID.randomUUID();
+        when(inventoryService.adjust(eq(productId), any(AdjustmentRequest.class)))
+                .thenThrow(new ProductNotFoundException(productId.toString()));
+
+        assertThatThrownBy(() -> service.adjust(productId, new AdjustStockRequest(1, "x")))
+                .isInstanceOf(ProductNotFoundException.class);
     }
 }

@@ -1,6 +1,6 @@
 package com.stockpilot.inventory.web;
 
-import com.stockpilot.inventory.domain.InventoryStock;
+import com.stockpilot.inventory.domain.InventoryBalance;
 
 import java.time.Instant;
 import java.util.UUID;
@@ -12,13 +12,13 @@ public record InventoryStockResponse(
         Instant createdAt,
         Instant updatedAt
 ) {
-    public static InventoryStockResponse from(InventoryStock stock) {
+    public static InventoryStockResponse from(InventoryBalance balance) {
         return new InventoryStockResponse(
-                stock.getId(),
-                stock.getProductId(),
-                stock.getQuantityOnHand(),
-                stock.getCreatedAt(),
-                stock.getUpdatedAt()
+                balance.getId(),
+                balance.getProductId(),
+                balance.getQuantityOnHand(),
+                balance.getCreatedAt(),
+                balance.getUpdatedAt()
         );
     }
 }

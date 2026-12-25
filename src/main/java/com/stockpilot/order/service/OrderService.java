@@ -8,9 +8,13 @@ import com.stockpilot.customer.domain.Customer;
 import com.stockpilot.customer.domain.CustomerStatus;
 import com.stockpilot.customer.repository.CustomerRepository;
 import com.stockpilot.customer.service.CustomerNotFoundException;
-import com.stockpilot.inventory.domain.InventoryStock;
-import com.stockpilot.inventory.repository.InventoryStockRepository;
+import com.stockpilot.inventory.domain.InventoryBalance;
+import com.stockpilot.inventory.domain.InventoryMovement;
+import com.stockpilot.inventory.domain.MovementType;
+import com.stockpilot.inventory.repository.InventoryBalanceRepository;
+import com.stockpilot.inventory.repository.InventoryMovementRepository;
 import com.stockpilot.inventory.service.InsufficientStockException;
+import com.stockpilot.inventory.service.InventoryNotInitializedException;
 import com.stockpilot.order.domain.Order;
 import com.stockpilot.order.domain.OrderItem;
 import com.stockpilot.order.domain.OrderStatus;
@@ -22,6 +26,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -35,14 +40,17 @@ public class OrderService {
     private final OrderRepository orderRepository;
     private final CustomerRepository customerRepository;
     private final ProductRepository productRepository;
-    private final InventoryStockRepository inventoryStockRepository;
+    private final InventoryBalanceRepository inventoryBalanceRepository;
+    private final InventoryMovementRepository inventoryMovementRepository;
 
     public OrderService(OrderRepository orderRepository, CustomerRepository customerRepository,
-                        ProductRepository productRepository, InventoryStockRepository inventoryStockRepository) {
+                        ProductRepository productRepository, InventoryBalanceRepository inventoryBalanceRepository,
+                        InventoryMovementRepository inventoryMovementRepository) {
         this.orderRepository = orderRepository;
         this.customerRepository = customerRepository;
         this.productRepository = productRepository;
-        this.inventoryStockRepository = inventoryStockRepository;
+        this.inventoryBalanceRepository = inventoryBalanceRepository;
+        this.inventoryMovementRepository = inventoryMovementRepository;
     }
 
     @Transactional
@@ -98,20 +106,34 @@ public class OrderService {
             throw new InvalidOrderStateException(id.toString(), order.getStatus());
         }
 
-        Map<UUID, InventoryStock> stockByProduct = new HashMap<>();
-        for (OrderItem item : order.getItems()) {
-            InventoryStock stock = inventoryStockRepository.findByProductId(item.getProductId())
-                    .orElseThrow(() -> new InsufficientStockException(item.getProductId().toString()));
-            if (stock.getQuantityOnHand() < item.getQuantity()) {
+        List<OrderItem> items = order.getItems().stream()
+                .sorted(Comparator.comparing(OrderItem::getProductId))
+                .toList();
+
+        Map<UUID, InventoryBalance> balanceByProduct = new HashMap<>();
+        for (OrderItem item : items) {
+            InventoryBalance balance = inventoryBalanceRepository.findByProductIdForUpdate(item.getProductId())
+                    .orElseThrow(() -> new InventoryNotInitializedException(item.getProductId().toString()));
+            if (balance.getQuantity() < item.getQuantity()) {
                 throw new InsufficientStockException(item.getProductId().toString());
             }
-            stockByProduct.put(item.getProductId(), stock);
+            balanceByProduct.put(item.getProductId(), balance);
         }
 
-        for (OrderItem item : order.getItems()) {
-            InventoryStock stock = stockByProduct.get(item.getProductId());
-            stock.adjust(-item.getQuantity());
-            inventoryStockRepository.save(stock);
+        for (OrderItem item : items) {
+            InventoryBalance balance = balanceByProduct.get(item.getProductId());
+            long previous = balance.getQuantity();
+            balance.decrease(item.getQuantity());
+            inventoryBalanceRepository.save(balance);
+            inventoryMovementRepository.save(InventoryMovement.of(
+                    item.getProductId(),
+                    MovementType.ADJUSTMENT_DECREASE,
+                    item.getQuantity(),
+                    previous,
+                    balance.getQuantity(),
+                    "Order confirmed: " + order.getId(),
+                    order.getId().toString()
+            ));
         }
         order.confirm();
         return orderRepository.save(order);
@@ -125,11 +147,24 @@ public class OrderService {
         }
 
         if (order.getStatus() == OrderStatus.CONFIRMED) {
-            for (OrderItem item : order.getItems()) {
-                InventoryStock stock = inventoryStockRepository.findByProductId(item.getProductId())
-                        .orElseGet(() -> InventoryStock.initialize(item.getProductId(), 0));
-                stock.adjust(item.getQuantity());
-                inventoryStockRepository.save(stock);
+            List<OrderItem> items = order.getItems().stream()
+                    .sorted(Comparator.comparing(OrderItem::getProductId))
+                    .toList();
+            for (OrderItem item : items) {
+                InventoryBalance balance = inventoryBalanceRepository.findByProductIdForUpdate(item.getProductId())
+                        .orElseThrow(() -> new InventoryNotInitializedException(item.getProductId().toString()));
+                long previous = balance.getQuantity();
+                balance.increase(item.getQuantity());
+                inventoryBalanceRepository.save(balance);
+                inventoryMovementRepository.save(InventoryMovement.of(
+                        item.getProductId(),
+                        MovementType.ADJUSTMENT_INCREASE,
+                        item.getQuantity(),
+                        previous,
+                        balance.getQuantity(),
+                        "Order cancelled: " + order.getId(),
+                        order.getId().toString()
+                ));
             }
         }
         order.cancel();

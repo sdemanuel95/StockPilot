@@ -1,54 +1,61 @@
 package com.stockpilot.inventory.service;
 
-import com.stockpilot.catalog.repository.ProductRepository;
-import com.stockpilot.catalog.service.ProductNotFoundException;
-import com.stockpilot.inventory.domain.InventoryStock;
-import com.stockpilot.inventory.repository.InventoryStockRepository;
+import com.stockpilot.inventory.domain.InventoryBalance;
 import com.stockpilot.inventory.web.AdjustStockRequest;
+import com.stockpilot.inventory.web.AdjustmentRequest;
+import com.stockpilot.inventory.web.InitializeInventoryRequest;
 import com.stockpilot.inventory.web.InitializeStockRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.UUID;
 
+/**
+ * Legacy compatibility service kept for existing /api/v1/inventory/stocks endpoints.
+ * Delegates to InventoryService so balance and movement history remain the source of truth.
+ */
 @Service
 public class InventoryStockService {
 
-    private final InventoryStockRepository inventoryStockRepository;
-    private final ProductRepository productRepository;
+    private final InventoryService inventoryService;
 
-    public InventoryStockService(InventoryStockRepository inventoryStockRepository, ProductRepository productRepository) {
-        this.inventoryStockRepository = inventoryStockRepository;
-        this.productRepository = productRepository;
+    public InventoryStockService(InventoryService inventoryService) {
+        this.inventoryService = inventoryService;
     }
 
     @Transactional
-    public InventoryStock initialize(InitializeStockRequest request) {
-        UUID productId = request.productId();
-        if (!productRepository.existsById(productId)) {
-            throw new ProductNotFoundException(productId.toString());
+    public InventoryBalance initialize(InitializeStockRequest request) {
+        try {
+            return inventoryService.initialize(request.productId(),
+                    new InitializeInventoryRequest((long) request.initialQuantity(), "Legacy stock initialization"));
+        } catch (InventoryAlreadyInitializedException ex) {
+            throw new InventoryStockAlreadyExistsException(request.productId().toString());
         }
-        if (inventoryStockRepository.existsByProductId(productId)) {
-            throw new InventoryStockAlreadyExistsException(productId.toString());
-        }
-        InventoryStock stock = InventoryStock.initialize(productId, request.initialQuantity());
-        return inventoryStockRepository.save(stock);
     }
 
     @Transactional(readOnly = true)
-    public InventoryStock getByProductId(UUID productId) {
-        return inventoryStockRepository.findByProductId(productId)
-                .orElseThrow(() -> new InventoryStockNotFoundException(productId.toString()));
+    public InventoryBalance getByProductId(UUID productId) {
+        try {
+            return inventoryService.getBalance(productId);
+        } catch (InventoryNotInitializedException ex) {
+            throw new InventoryStockNotFoundException(productId.toString());
+        }
     }
 
     @Transactional
-    public InventoryStock adjust(UUID productId, AdjustStockRequest request) {
-        InventoryStock stock = getByProductId(productId);
-        try {
-            stock.adjust(request.delta());
-        } catch (IllegalArgumentException ex) {
-            throw new InsufficientStockException(productId.toString());
+    public InventoryBalance adjust(UUID productId, AdjustStockRequest request) {
+        int delta = request.delta();
+        if (delta == 0) {
+            return getByProductId(productId);
         }
-        return inventoryStockRepository.save(stock);
+        AdjustmentRequest.AdjustmentType type = delta > 0
+                ? AdjustmentRequest.AdjustmentType.INCREASE
+                : AdjustmentRequest.AdjustmentType.DECREASE;
+        long qty = Math.abs((long) delta);
+        try {
+            return inventoryService.adjust(productId, new AdjustmentRequest(type, qty, request.reason()));
+        } catch (InventoryNotInitializedException ex) {
+            throw new InventoryStockNotFoundException(productId.toString());
+        }
     }
 }

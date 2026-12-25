@@ -5,6 +5,8 @@ import com.stockpilot.catalog.service.ProductNotFoundException;
 import com.stockpilot.customer.service.CustomerNotFoundException;
 import com.stockpilot.customer.service.DuplicateCustomerEmailException;
 import com.stockpilot.inventory.service.InsufficientStockException;
+import com.stockpilot.inventory.service.InventoryAlreadyInitializedException;
+import com.stockpilot.inventory.service.InventoryNotInitializedException;
 import com.stockpilot.inventory.service.InventoryStockAlreadyExistsException;
 import com.stockpilot.inventory.service.InventoryStockNotFoundException;
 import com.stockpilot.order.service.CustomerNotActiveException;
@@ -15,6 +17,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
@@ -49,6 +52,16 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(DuplicateCustomerEmailException.class)
     public ResponseEntity<ApiErrorResponse> handleDuplicateCustomerEmail(DuplicateCustomerEmailException ex, HttpServletRequest request) {
         return build(HttpStatus.CONFLICT, "DUPLICATE_CUSTOMER_EMAIL", ex.getMessage(), request, List.of());
+    }
+
+    @ExceptionHandler(InventoryNotInitializedException.class)
+    public ResponseEntity<ApiErrorResponse> handleInventoryNotInitialized(InventoryNotInitializedException ex, HttpServletRequest request) {
+        return build(HttpStatus.NOT_FOUND, "INVENTORY_NOT_INITIALIZED", ex.getMessage(), request, List.of());
+    }
+
+    @ExceptionHandler(InventoryAlreadyInitializedException.class)
+    public ResponseEntity<ApiErrorResponse> handleInventoryAlreadyInitialized(InventoryAlreadyInitializedException ex, HttpServletRequest request) {
+        return build(HttpStatus.CONFLICT, "INVENTORY_ALREADY_INITIALIZED", ex.getMessage(), request, List.of());
     }
 
     @ExceptionHandler(InventoryStockNotFoundException.class)
@@ -105,6 +118,20 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class, IllegalArgumentException.class})
     public ResponseEntity<ApiErrorResponse> handleBadRequest(Exception ex, HttpServletRequest request) {
         return build(HttpStatus.BAD_REQUEST, "BAD_REQUEST", "Malformed or invalid request", request, List.of());
+    }
+
+    @ExceptionHandler(DataIntegrityViolationException.class)
+    public ResponseEntity<ApiErrorResponse> handleDataIntegrity(DataIntegrityViolationException ex, HttpServletRequest request) {
+        String message = ex.getMostSpecificCause() != null ? ex.getMostSpecificCause().getMessage() : "";
+        String lower = message == null ? "" : message.toLowerCase();
+        if (lower.contains("uk_inventory_balance_product_id")) {
+            return build(HttpStatus.CONFLICT, "INVENTORY_ALREADY_INITIALIZED", "Inventory already initialized for product", request, List.of());
+        }
+        if (lower.contains("uk_catalog_product_sku")) {
+            return build(HttpStatus.CONFLICT, "DUPLICATE_SKU", "Product SKU already exists", request, List.of());
+        }
+        log.warn("Data integrity violation on {} {}", request.getMethod(), request.getRequestURI(), ex);
+        return build(HttpStatus.CONFLICT, "DATA_INTEGRITY_VIOLATION", "Request conflicts with existing data", request, List.of());
     }
 
     @ExceptionHandler(Exception.class)

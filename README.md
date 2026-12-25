@@ -4,24 +4,24 @@ StockPilot is an enterprise-oriented order and inventory management API for a fi
 
 ## Current Status
 
-**Stage:** Catalog + Inventory + Customer + Order vertical slices
+**Stage:** Catalog + Inventory + Customer + Order vertical slices (Stage 2 catalog rules and Stage 3 movement history implemented)
 
 Implemented:
 - Spring Boot application skeleton (Java 21, Maven)
 - Modular monolith package structure by business domain
 - PostgreSQL configuration via environment variables
-- Flyway migrations (baseline + catalog + inventory + customer + order schema)
+- Flyway migrations (baseline + catalog + inventory + customer + order schema + catalog/inventory constraints and movement history)
 - Docker Compose configuration for local PostgreSQL
 - Health endpoint: `GET /api/v1/health` (+ Actuator health)
-- Catalog module: Product CRUD API (`/api/v1/products`) with DTO validation, pagination, and a consistent API error contract
-- Inventory module: stock initialization, adjustment, and lookup by product (`/api/v1/inventory/stocks`)
+- Catalog module: Product CRUD API (`/api/v1/products`) with DTO validation, status lifecycle, optional filters, pagination, and a consistent API error contract
+- Inventory module: balance + append-only movement history (`/api/v1/inventory/products/{productId}`), receipt/adjustment flows, pessimistic locking, and legacy `/api/v1/inventory/stocks` compatibility
 - Customer module: customer CRUD API (`/api/v1/customers`) with unique email validation and pagination
 - Order module: order creation, confirmation, cancellation, stock reservation/restoration, and price snapshots (`/api/v1/orders`)
 - OpenAPI UI (springdoc)
 - GitHub Actions CI (`mvn -B verify` on push/PR to `main`)
-- Automated tests: unit, web-slice, and Testcontainers-based PostgreSQL integration
+- Automated tests: unit, web-slice, and Testcontainers-based PostgreSQL integration (including concurrent stock updates)
 
-Not implemented yet (planned): authentication/authorization (Spring Security/JWT), richer stock movement history, messaging, caching, observability refinements, and distributed-system concerns.
+Not implemented yet (planned): authentication/authorization (Spring Security/JWT), stock reservations/holds for order placement, idempotency keys, messaging, caching, observability refinements, and distributed-system concerns.
 
 ## Technology Stack
 
@@ -44,13 +44,13 @@ StockPilot follows a **Modular Monolith** architecture. Code is organized by bus
 
 ```
 com.stockpilot
-├── StockPilotApplication.java
-├── shared/            # Cross-cutting shared concerns (configuration, etc.)
-├── catalog/           # Product catalog domain (implemented)
-├── inventory/         # Inventory stock domain (implemented)
-├── customer/          # Customer domain (implemented)
-├── order/             # Order management domain (implemented)
-└── infrastructure/    # Technical adapters (web, error handling, etc.)
+|-- StockPilotApplication.java
+|-- shared/            # Cross-cutting shared concerns (configuration, etc.)
+|-- catalog/           # Product catalog domain (implemented)
+|-- inventory/         # Inventory balance and movement history domain (implemented)
+|-- customer/          # Customer domain (implemented)
+|-- order/             # Order management domain (implemented)
+`-- infrastructure/    # Technical adapters (web, error handling, etc.)
 ```
 
 Guiding principles:
@@ -130,7 +130,14 @@ curl http://localhost:8080/actuator/health
 
 ### Products (`/api/v1/products`)
 
-Create a product:
+Business rules:
+- `sku` is required, normalized (trim + uppercase), unique, and immutable after creation.
+- `name` is required (max 200). `description` is optional (max 1000).
+- `unitPrice` must be greater than zero (decimal, scale 2). Never a floating-point type.
+- New products start as `ACTIVE`. Status changes go through the dedicated status endpoint.
+- Products are not physically deleted; deactivate with `INACTIVE`.
+
+Create a product (201 + Location):
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/products \
@@ -138,45 +145,68 @@ curl -X POST http://localhost:8080/api/v1/products \
   -d '{"sku":"SKU-100","name":"Steel Bolt","description":"M8 bolt","unitPrice":1.25}'
 ```
 
-List products (paged):
+List products (paged/sorted, optional filters: `sku`, `name`, `status`):
 
 ```bash
 curl "http://localhost:8080/api/v1/products?page=0&size=20&sort=name,asc"
+curl "http://localhost:8080/api/v1/products?name=bolt&status=ACTIVE"
+curl "http://localhost:8080/api/v1/products?sku=SKU-100"
 ```
 
-Get / update / delete:
+Get / update (name, description, unitPrice only) / change status:
 
 ```bash
 curl http://localhost:8080/api/v1/products/{id}
 curl -X PUT http://localhost:8080/api/v1/products/{id} \
   -H "Content-Type: application/json" \
-  -d '{"sku":"SKU-100","name":"Steel Bolt","description":"M8 bolt","unitPrice":1.30,"status":"ACTIVE"}'
-curl -X DELETE http://localhost:8080/api/v1/products/{id}
-```
-
-### Inventory Stock (`/api/v1/inventory/stocks`)
-
-Initialize stock for an existing product:
-
-```bash
-curl -X POST http://localhost:8080/api/v1/inventory/stocks \
+  -d '{"name":"Steel Bolt","description":"M8 bolt","unitPrice":1.30}'
+curl -X PATCH http://localhost:8080/api/v1/products/{id}/status \
   -H "Content-Type: application/json" \
-  -d '{"productId":"<product-uuid>","initialQuantity":100}'
+  -d '{"status":"INACTIVE"}'
 ```
 
-Adjust stock (positive or negative delta):
+### Inventory (`/api/v1/inventory`)
+
+The Inventory module tracks the current balance per product and an append-only movement history. **Every stock modification creates a movement in the same database transaction** (no balance change without trace).
+
+Domain:
+- `InventoryBalance`: one row per product (`productId` unique), current `quantity` (BIGINT, never negative), timestamps, `version`.
+- `InventoryMovement` (immutable history): `movementType` (`INITIALIZATION`, `RECEIPT`, `ADJUSTMENT_INCREASE`, `ADJUSTMENT_DECREASE`), positive `quantity`, `previousBalance`, `newBalance`, optional `reason/reference`, `createdAt`.
+
+Initialize inventory (once per product, 201):
 
 ```bash
-curl -X POST http://localhost:8080/api/v1/inventory/stocks/{productId}/adjustments \
+curl -X POST http://localhost:8080/api/v1/inventory/products/{productId}/initialize \
   -H "Content-Type: application/json" \
-  -d '{"delta":-5,"reason":"sale"}'
+  -d '{"initialQuantity":100,"reason":"Initial warehouse inventory"}'
 ```
 
-Get stock by product:
+Receive stock (201):
 
 ```bash
-curl http://localhost:8080/api/v1/inventory/stocks/{productId}
+curl -X POST http://localhost:8080/api/v1/inventory/products/{productId}/receipts \
+  -H "Content-Type: application/json" \
+  -d '{"quantity":50,"reference":"PURCHASE-2026-001","reason":"Supplier delivery"}'
 ```
+
+Adjust stock (201, `type`: `INCREASE` or `DECREASE`, reason mandatory):
+
+```bash
+curl -X POST http://localhost:8080/api/v1/inventory/products/{productId}/adjustments \
+  -H "Content-Type: application/json" \
+  -d '{"type":"DECREASE","quantity":5,"reason":"Damaged products discovered during stock count"}'
+```
+
+Get balance / movement history (paged, newest first by default):
+
+```bash
+curl http://localhost:8080/api/v1/inventory/products/{productId}
+curl "http://localhost:8080/api/v1/inventory/products/{productId}/movements?page=0&size=20&sort=createdAt,desc"
+```
+
+Business rules: product must exist; inventory initialized once; quantities > 0; decrease cannot produce negative balance; movements are append-only (no update/delete) and written in the same transaction as the balance change. Concurrent updates are serialized with `SELECT ... FOR UPDATE` on the balance row, with DB unique/check constraints as final authority. Errors use the existing contract (`PRODUCT_NOT_FOUND`, `INVENTORY_NOT_INITIALIZED`, `INVENTORY_ALREADY_INITIALIZED`, `INSUFFICIENT_STOCK`, `VALIDATION_ERROR`).
+
+Legacy compatibility endpoints remain available and delegate to the same balance/movement service: `POST /api/v1/inventory/stocks`, `GET /api/v1/inventory/stocks/{productId}`, `POST /api/v1/inventory/stocks/{productId}/adjustments`. They keep their original error codes (`INVENTORY_STOCK_NOT_FOUND`, `INVENTORY_STOCK_ALREADY_EXISTS`).
 
 ### Customers (`/api/v1/customers`)
 
@@ -234,12 +264,12 @@ mvn clean package
 - [x] Inventory module: stock initialization and adjustments
 - [x] Customer module: customer management
 - [x] Order module: order lifecycle and business rules
-- [ ] Stock movement history / audit trail
+- [x] Stock movement history / audit trail
 - [ ] OpenAPI refinements and explicit API contracts
 - [x] CI pipeline (GitHub Actions)
 - [ ] Observability (metrics, structured logging)
-- [ ] Security (Spring Security, JWT) — later stage
-- [ ] Messaging / caching / distributed concerns — later stage
+- [ ] Security (Spring Security, JWT) -> later stage
+- [ ] Messaging / caching / distributed concerns -> later stage
 
 ## License
 

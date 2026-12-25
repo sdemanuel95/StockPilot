@@ -8,8 +8,10 @@ import com.stockpilot.customer.domain.Customer;
 import com.stockpilot.customer.domain.CustomerStatus;
 import com.stockpilot.customer.repository.CustomerRepository;
 import com.stockpilot.customer.service.CustomerNotFoundException;
-import com.stockpilot.inventory.domain.InventoryStock;
-import com.stockpilot.inventory.repository.InventoryStockRepository;
+import com.stockpilot.inventory.domain.InventoryBalance;
+import com.stockpilot.inventory.domain.InventoryMovement;
+import com.stockpilot.inventory.repository.InventoryBalanceRepository;
+import com.stockpilot.inventory.repository.InventoryMovementRepository;
 import com.stockpilot.inventory.service.InsufficientStockException;
 import com.stockpilot.order.domain.Order;
 import com.stockpilot.order.domain.OrderItem;
@@ -50,13 +52,16 @@ class OrderServiceTest {
     private ProductRepository productRepository;
 
     @Mock
-    private InventoryStockRepository inventoryStockRepository;
+    private InventoryBalanceRepository inventoryBalanceRepository;
+
+    @Mock
+    private InventoryMovementRepository inventoryMovementRepository;
 
     private OrderService service;
 
     @BeforeEach
     void setUp() {
-        service = new OrderService(orderRepository, customerRepository, productRepository, inventoryStockRepository);
+        service = new OrderService(orderRepository, customerRepository, productRepository, inventoryBalanceRepository, inventoryMovementRepository);
     }
 
     @Test
@@ -175,20 +180,21 @@ class OrderServiceTest {
         Order order = Order.create(customerId);
         order.addItem(OrderItem.create(firstProduct, "SKU-1", "Widget", new BigDecimal("10.00"), 2));
         order.addItem(OrderItem.create(secondProduct, "SKU-2", "Bolt", new BigDecimal("5.00"), 1));
-        InventoryStock firstStock = new InventoryStock(UUID.randomUUID(), firstProduct, 10, Instant.now(), Instant.now());
-        InventoryStock secondStock = new InventoryStock(UUID.randomUUID(), secondProduct, 3, Instant.now(), Instant.now());
+        InventoryBalance firstBalance = new InventoryBalance(UUID.randomUUID(), firstProduct, 10, Instant.now(), Instant.now());
+        InventoryBalance secondBalance = new InventoryBalance(UUID.randomUUID(), secondProduct, 3, Instant.now(), Instant.now());
         when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
-        when(inventoryStockRepository.findByProductId(firstProduct)).thenReturn(Optional.of(firstStock));
-        when(inventoryStockRepository.findByProductId(secondProduct)).thenReturn(Optional.of(secondStock));
+        org.mockito.Mockito.lenient().when(inventoryBalanceRepository.findByProductIdForUpdate(firstProduct)).thenReturn(Optional.of(firstBalance));
+        org.mockito.Mockito.lenient().when(inventoryBalanceRepository.findByProductIdForUpdate(secondProduct)).thenReturn(Optional.of(secondBalance));
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
 
         Order result = service.confirm(orderId);
 
         assertThat(result.getStatus()).isEqualTo(OrderStatus.CONFIRMED);
-        assertThat(firstStock.getQuantityOnHand()).isEqualTo(8);
-        assertThat(secondStock.getQuantityOnHand()).isEqualTo(2);
-        verify(inventoryStockRepository).save(firstStock);
-        verify(inventoryStockRepository).save(secondStock);
+        assertThat(firstBalance.getQuantity()).isEqualTo(8);
+        assertThat(secondBalance.getQuantity()).isEqualTo(2);
+        verify(inventoryBalanceRepository).save(firstBalance);
+        verify(inventoryBalanceRepository).save(secondBalance);
+        verify(inventoryMovementRepository, org.mockito.Mockito.times(2)).save(any(InventoryMovement.class));
     }
 
     @Test
@@ -199,18 +205,19 @@ class OrderServiceTest {
         Order order = Order.create(UUID.randomUUID());
         order.addItem(OrderItem.create(firstProduct, "SKU-1", "Widget", new BigDecimal("10.00"), 2));
         order.addItem(OrderItem.create(secondProduct, "SKU-2", "Bolt", new BigDecimal("5.00"), 5));
-        InventoryStock firstStock = new InventoryStock(UUID.randomUUID(), firstProduct, 10, Instant.now(), Instant.now());
-        InventoryStock secondStock = new InventoryStock(UUID.randomUUID(), secondProduct, 1, Instant.now(), Instant.now());
+        InventoryBalance firstBalance = new InventoryBalance(UUID.randomUUID(), firstProduct, 10, Instant.now(), Instant.now());
+        InventoryBalance secondBalance = new InventoryBalance(UUID.randomUUID(), secondProduct, 1, Instant.now(), Instant.now());
         when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
-        when(inventoryStockRepository.findByProductId(firstProduct)).thenReturn(Optional.of(firstStock));
-        when(inventoryStockRepository.findByProductId(secondProduct)).thenReturn(Optional.of(secondStock));
+        org.mockito.Mockito.lenient().when(inventoryBalanceRepository.findByProductIdForUpdate(firstProduct)).thenReturn(Optional.of(firstBalance));
+        org.mockito.Mockito.lenient().when(inventoryBalanceRepository.findByProductIdForUpdate(secondProduct)).thenReturn(Optional.of(secondBalance));
 
         assertThatThrownBy(() -> service.confirm(orderId))
                 .isInstanceOf(InsufficientStockException.class);
 
-        assertThat(firstStock.getQuantityOnHand()).isEqualTo(10);
-        assertThat(secondStock.getQuantityOnHand()).isEqualTo(1);
-        verify(inventoryStockRepository, never()).save(any());
+        assertThat(firstBalance.getQuantity()).isEqualTo(10);
+        assertThat(secondBalance.getQuantity()).isEqualTo(1);
+        verify(inventoryBalanceRepository, never()).save(any());
+        verify(inventoryMovementRepository, never()).save(any());
         verify(orderRepository, never()).save(any());
     }
 
@@ -225,7 +232,8 @@ class OrderServiceTest {
         assertThatThrownBy(() -> service.confirm(orderId))
                 .isInstanceOf(InvalidOrderStateException.class);
 
-        verifyNoInteractions(inventoryStockRepository);
+        verifyNoInteractions(inventoryBalanceRepository);
+        verifyNoInteractions(inventoryMovementRepository);
     }
 
     @Test
@@ -235,16 +243,17 @@ class OrderServiceTest {
         Order order = Order.create(UUID.randomUUID());
         order.addItem(OrderItem.create(productId, "SKU-1", "Widget", new BigDecimal("10.00"), 3));
         order.confirm();
-        InventoryStock stock = new InventoryStock(UUID.randomUUID(), productId, 7, Instant.now(), Instant.now());
+        InventoryBalance balance = new InventoryBalance(UUID.randomUUID(), productId, 7, Instant.now(), Instant.now());
         when(orderRepository.findById(orderId)).thenReturn(Optional.of(order));
-        when(inventoryStockRepository.findByProductId(productId)).thenReturn(Optional.of(stock));
+        when(inventoryBalanceRepository.findByProductIdForUpdate(productId)).thenReturn(Optional.of(balance));
         when(orderRepository.save(any(Order.class))).thenAnswer(inv -> inv.getArgument(0));
 
         Order result = service.cancel(orderId);
 
         assertThat(result.getStatus()).isEqualTo(OrderStatus.CANCELLED);
-        assertThat(stock.getQuantityOnHand()).isEqualTo(10);
-        verify(inventoryStockRepository).save(stock);
+        assertThat(balance.getQuantity()).isEqualTo(10);
+        verify(inventoryBalanceRepository).save(balance);
+        verify(inventoryMovementRepository).save(any(InventoryMovement.class));
     }
 
     @Test
@@ -258,7 +267,8 @@ class OrderServiceTest {
         Order result = service.cancel(orderId);
 
         assertThat(result.getStatus()).isEqualTo(OrderStatus.CANCELLED);
-        verifyNoInteractions(inventoryStockRepository);
+        verifyNoInteractions(inventoryBalanceRepository);
+        verifyNoInteractions(inventoryMovementRepository);
     }
 
     @Test
@@ -271,6 +281,7 @@ class OrderServiceTest {
         assertThatThrownBy(() -> service.cancel(orderId))
                 .isInstanceOf(InvalidOrderStateException.class);
 
-        verifyNoInteractions(inventoryStockRepository);
+        verifyNoInteractions(inventoryBalanceRepository);
+        verifyNoInteractions(inventoryMovementRepository);
     }
 }
