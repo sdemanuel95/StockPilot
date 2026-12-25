@@ -1,6 +1,5 @@
 package com.stockpilot.catalog.web;
 
-import com.stockpilot.catalog.domain.ProductStatus;
 import jakarta.validation.constraints.DecimalMin;
 import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.NotBlank;
@@ -13,6 +12,6 @@ public record CreateProductRequest(
         @NotBlank @Size(max = 64) String sku,
         @NotBlank @Size(max = 200) String name,
         @Size(max = 1000) String description,
-        @NotNull @DecimalMin(value = "0.00") @Digits(integer = 10, fraction = 2) BigDecimal unitPrice
+        @NotNull @DecimalMin(value = "0.00", inclusive = false) @Digits(integer = 10, fraction = 2) BigDecimal unitPrice
 ) {
 }

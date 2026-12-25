@@ -20,7 +20,7 @@ public class Product {
     @Column(name = "id", nullable = false, updatable = false)
     private UUID id;
 
-    @Column(name = "sku", nullable = false, unique = true, length = 64)
+    @Column(name = "sku", nullable = false, unique = true, updatable = false, length = 64)
     private String sku;
 
     @Column(name = "name", nullable = false, length = 200)
@@ -63,11 +63,14 @@ public class Product {
                 unitPrice, ProductStatus.ACTIVE, now, now);
     }
 
-    public void update(String sku, String name, String description, BigDecimal unitPrice, ProductStatus status) {
-        this.sku = normalizeSku(sku);
+    public void update(String name, String description, BigDecimal unitPrice) {
         this.name = name.trim();
         this.description = normalizeDescription(description);
         this.unitPrice = unitPrice;
+        this.updatedAt = Instant.now();
+    }
+
+    public void changeStatus(ProductStatus status) {
         this.status = Objects.requireNonNull(status, "status must not be null");
         this.updatedAt = Instant.now();
     }
