@@ -53,35 +53,34 @@ public class InventoryService {
             }
             throw ex;
         }
-        InventoryMovement movement = InventoryMovement.of(productId, MovementType.INITIALIZATION, qty, 0L, qty,
-                request.reason(), null);
-        movementRepository.save(movement);
+        movementRepository.save(InventoryMovement.of(productId, MovementType.INITIALIZATION, qty, 0L, qty,
+                0L, 0L, request.reason(), null));
         return balance;
     }
 
     @Transactional
     public InventoryBalance receive(UUID productId, ReceiptRequest request) {
         ensureProductExists(productId);
-        InventoryBalance balance = balanceRepository.findByProductIdForUpdate(productId)
-                .orElseThrow(() -> new InventoryNotInitializedException(productId.toString()));
+        InventoryBalance balance = lockedBalance(productId);
         long previous = balance.getQuantity();
+        long reserved = balance.getReservedQuantity();
         long qty = request.quantity();
         balance.increase(qty);
         balanceRepository.save(balance);
         movementRepository.save(InventoryMovement.of(productId, MovementType.RECEIPT, qty, previous,
-                balance.getQuantity(), request.reason(), request.reference()));
+                balance.getQuantity(), reserved, reserved, request.reason(), request.reference()));
         return balance;
     }
 
     @Transactional
     public InventoryBalance adjust(UUID productId, AdjustmentRequest request) {
         ensureProductExists(productId);
-        InventoryBalance balance = balanceRepository.findByProductIdForUpdate(productId)
-                .orElseThrow(() -> new InventoryNotInitializedException(productId.toString()));
+        InventoryBalance balance = lockedBalance(productId);
         long previous = balance.getQuantity();
+        long reserved = balance.getReservedQuantity();
         long qty = request.quantity();
         if (request.type() == AdjustmentRequest.AdjustmentType.DECREASE) {
-            if (previous < qty) {
+            if (balance.getAvailableQuantity() < qty) {
                 throw new InsufficientStockException(productId.toString());
             }
             balance.decrease(qty);
@@ -90,7 +89,61 @@ public class InventoryService {
         }
         balanceRepository.save(balance);
         movementRepository.save(InventoryMovement.of(productId, request.toMovementType(), qty, previous,
-                balance.getQuantity(), request.reason(), null));
+                balance.getQuantity(), reserved, reserved, request.reason(), null));
+        return balance;
+    }
+
+    /** Holds stock for an order without changing physical quantity. */
+    @Transactional
+    public InventoryBalance reserve(UUID productId, long quantity, UUID orderId) {
+        ensureProductExists(productId);
+        InventoryBalance balance = lockedBalance(productId);
+        long physical = balance.getQuantity();
+        long previousReserved = balance.getReservedQuantity();
+        if (balance.getAvailableQuantity() < quantity) {
+            throw new InsufficientStockException(productId.toString());
+        }
+        balance.reserve(quantity);
+        balanceRepository.save(balance);
+        movementRepository.save(InventoryMovement.of(productId, MovementType.RESERVATION, quantity,
+                physical, physical, previousReserved, balance.getReservedQuantity(),
+                "Order reserved: " + orderId, orderId.toString()));
+        return balance;
+    }
+
+    /** Converts an order's hold into a physical stock deduction on confirmation. */
+    @Transactional
+    public InventoryBalance consumeReservation(UUID productId, long quantity, UUID orderId) {
+        ensureProductExists(productId);
+        InventoryBalance balance = lockedBalance(productId);
+        long physical = balance.getQuantity();
+        long previousReserved = balance.getReservedQuantity();
+        if (previousReserved < quantity) {
+            throw new InvalidReservationException(productId.toString());
+        }
+        balance.consumeReservation(quantity);
+        balanceRepository.save(balance);
+        movementRepository.save(InventoryMovement.of(productId, MovementType.RESERVATION_CONSUME, quantity,
+                physical, balance.getQuantity(), previousReserved, balance.getReservedQuantity(),
+                "Order confirmed: " + orderId, orderId.toString()));
+        return balance;
+    }
+
+    /** Releases an order's hold without changing physical quantity. */
+    @Transactional
+    public InventoryBalance releaseReservation(UUID productId, long quantity, UUID orderId) {
+        ensureProductExists(productId);
+        InventoryBalance balance = lockedBalance(productId);
+        long physical = balance.getQuantity();
+        long previousReserved = balance.getReservedQuantity();
+        if (previousReserved < quantity) {
+            throw new InvalidReservationException(productId.toString());
+        }
+        balance.releaseReservation(quantity);
+        balanceRepository.save(balance);
+        movementRepository.save(InventoryMovement.of(productId, MovementType.RESERVATION_RELEASE, quantity,
+                physical, physical, previousReserved, balance.getReservedQuantity(),
+                "Order cancelled: " + orderId, orderId.toString()));
         return balance;
     }
 
@@ -109,6 +162,11 @@ public class InventoryService {
         }
         Pageable effective = effectiveMovementsPageable(pageable);
         return movementRepository.findByProductId(productId, effective);
+    }
+
+    private InventoryBalance lockedBalance(UUID productId) {
+        return balanceRepository.findByProductIdForUpdate(productId)
+                .orElseThrow(() -> new InventoryNotInitializedException(productId.toString()));
     }
 
     private Pageable effectiveMovementsPageable(Pageable pageable) {

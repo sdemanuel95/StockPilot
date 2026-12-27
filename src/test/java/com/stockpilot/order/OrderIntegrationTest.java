@@ -61,11 +61,12 @@ class OrderIntegrationTest extends AbstractPostgresIntegrationTest {
         assertThat(cancelled.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(cancelled.getBody()).isNotNull();
         assertThat(cancelled.getBody().status()).isEqualTo(OrderStatus.CANCELLED);
-        assertThat(getStock(product.id()).quantityOnHand()).isEqualTo(20);
+        // Cancelling a confirmed order does not restore stock (returns are a separate flow).
+        assertThat(getStock(product.id()).quantityOnHand()).isEqualTo(17);
     }
 
     @Test
-    void confirmWithInsufficientStockDoesNotChangeAnyInventory() {
+    void createWithInsufficientAvailableStockDoesNotReserveAnything() {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         ProductResponse first = createProduct("SKU-ORD-A-" + suffix, "10.00");
         ProductResponse second = createProduct("SKU-ORD-B-" + suffix, "5.00");
@@ -77,11 +78,7 @@ class OrderIntegrationTest extends AbstractPostgresIntegrationTest {
                 new CreateOrderItemRequest(first.id(), 2),
                 new CreateOrderItemRequest(second.id(), 5)
         ));
-        ResponseEntity<OrderResponse> created = restTemplate.postForEntity("/api/v1/orders", request, OrderResponse.class);
-        assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
-
-        ResponseEntity<Map> response = restTemplate.postForEntity(
-                "/api/v1/orders/{id}/confirm", null, Map.class, created.getBody().id());
+        ResponseEntity<Map> response = restTemplate.postForEntity("/api/v1/orders", request, Map.class);
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.CONFLICT);
         assertThat(response.getBody()).isNotNull();
         assertThat(response.getBody().get("code")).isEqualTo("INSUFFICIENT_STOCK");

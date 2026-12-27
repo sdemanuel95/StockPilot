@@ -8,13 +8,7 @@ import com.stockpilot.customer.domain.Customer;
 import com.stockpilot.customer.domain.CustomerStatus;
 import com.stockpilot.customer.repository.CustomerRepository;
 import com.stockpilot.customer.service.CustomerNotFoundException;
-import com.stockpilot.inventory.domain.InventoryBalance;
-import com.stockpilot.inventory.domain.InventoryMovement;
-import com.stockpilot.inventory.domain.MovementType;
-import com.stockpilot.inventory.repository.InventoryBalanceRepository;
-import com.stockpilot.inventory.repository.InventoryMovementRepository;
-import com.stockpilot.inventory.service.InsufficientStockException;
-import com.stockpilot.inventory.service.InventoryNotInitializedException;
+import com.stockpilot.inventory.service.InventoryService;
 import com.stockpilot.order.domain.Order;
 import com.stockpilot.order.domain.OrderItem;
 import com.stockpilot.order.domain.OrderStatus;
@@ -27,34 +21,47 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
 @Service
 public class OrderService {
 
+    private static final int MAX_IDEMPOTENCY_KEY_LENGTH = 100;
+
     private final OrderRepository orderRepository;
     private final CustomerRepository customerRepository;
     private final ProductRepository productRepository;
-    private final InventoryBalanceRepository inventoryBalanceRepository;
-    private final InventoryMovementRepository inventoryMovementRepository;
+    private final InventoryService inventoryService;
 
     public OrderService(OrderRepository orderRepository, CustomerRepository customerRepository,
-                        ProductRepository productRepository, InventoryBalanceRepository inventoryBalanceRepository,
-                        InventoryMovementRepository inventoryMovementRepository) {
+                        ProductRepository productRepository, InventoryService inventoryService) {
         this.orderRepository = orderRepository;
         this.customerRepository = customerRepository;
         this.productRepository = productRepository;
-        this.inventoryBalanceRepository = inventoryBalanceRepository;
-        this.inventoryMovementRepository = inventoryMovementRepository;
+        this.inventoryService = inventoryService;
     }
 
     @Transactional
     public Order create(CreateOrderRequest request) {
+        return create(request, null);
+    }
+
+    @Transactional
+    public Order create(CreateOrderRequest request, String idempotencyKey) {
+        String key = normalizeIdempotencyKey(idempotencyKey);
+        if (key != null) {
+            if (key.length() > MAX_IDEMPOTENCY_KEY_LENGTH) {
+                throw new InvalidOrderException("Idempotency-Key must not exceed " + MAX_IDEMPOTENCY_KEY_LENGTH + " characters");
+            }
+            var existing = orderRepository.findByIdempotencyKey(key);
+            if (existing.isPresent()) {
+                return existing.get();
+            }
+        }
+
         UUID customerId = request.customerId();
         Customer customer = customerRepository.findById(customerId)
                 .orElseThrow(() -> new CustomerNotFoundException(customerId.toString()));
@@ -70,7 +77,7 @@ public class OrderService {
             }
         }
 
-        Order order = Order.create(customerId);
+        Order order = Order.create(customerId, key);
         for (CreateOrderItemRequest itemRequest : itemRequests) {
             Product product = productRepository.findById(itemRequest.productId())
                     .orElseThrow(() -> new ProductNotFoundException(itemRequest.productId().toString()));
@@ -85,7 +92,12 @@ public class OrderService {
                     itemRequest.quantity()
             ));
         }
-        return orderRepository.save(order);
+
+        // Hold stock within the same transaction; any failure rolls back all earlier reservations.
+        for (OrderItem item : sortedItems(order)) {
+            inventoryService.reserve(item.getProductId(), item.getQuantity(), order.getId());
+        }
+        return key != null ? orderRepository.saveAndFlush(order) : orderRepository.save(order);
     }
 
     @Transactional(readOnly = true)
@@ -106,34 +118,8 @@ public class OrderService {
             throw new InvalidOrderStateException(id.toString(), order.getStatus());
         }
 
-        List<OrderItem> items = order.getItems().stream()
-                .sorted(Comparator.comparing(OrderItem::getProductId))
-                .toList();
-
-        Map<UUID, InventoryBalance> balanceByProduct = new HashMap<>();
-        for (OrderItem item : items) {
-            InventoryBalance balance = inventoryBalanceRepository.findByProductIdForUpdate(item.getProductId())
-                    .orElseThrow(() -> new InventoryNotInitializedException(item.getProductId().toString()));
-            if (balance.getQuantity() < item.getQuantity()) {
-                throw new InsufficientStockException(item.getProductId().toString());
-            }
-            balanceByProduct.put(item.getProductId(), balance);
-        }
-
-        for (OrderItem item : items) {
-            InventoryBalance balance = balanceByProduct.get(item.getProductId());
-            long previous = balance.getQuantity();
-            balance.decrease(item.getQuantity());
-            inventoryBalanceRepository.save(balance);
-            inventoryMovementRepository.save(InventoryMovement.of(
-                    item.getProductId(),
-                    MovementType.ADJUSTMENT_DECREASE,
-                    item.getQuantity(),
-                    previous,
-                    balance.getQuantity(),
-                    "Order confirmed: " + order.getId(),
-                    order.getId().toString()
-            ));
+        for (OrderItem item : sortedItems(order)) {
+            inventoryService.consumeReservation(item.getProductId(), item.getQuantity(), order.getId());
         }
         order.confirm();
         return orderRepository.save(order);
@@ -146,28 +132,27 @@ public class OrderService {
             throw new InvalidOrderStateException(id.toString(), order.getStatus());
         }
 
-        if (order.getStatus() == OrderStatus.CONFIRMED) {
-            List<OrderItem> items = order.getItems().stream()
-                    .sorted(Comparator.comparing(OrderItem::getProductId))
-                    .toList();
-            for (OrderItem item : items) {
-                InventoryBalance balance = inventoryBalanceRepository.findByProductIdForUpdate(item.getProductId())
-                        .orElseThrow(() -> new InventoryNotInitializedException(item.getProductId().toString()));
-                long previous = balance.getQuantity();
-                balance.increase(item.getQuantity());
-                inventoryBalanceRepository.save(balance);
-                inventoryMovementRepository.save(InventoryMovement.of(
-                        item.getProductId(),
-                        MovementType.ADJUSTMENT_INCREASE,
-                        item.getQuantity(),
-                        previous,
-                        balance.getQuantity(),
-                        "Order cancelled: " + order.getId(),
-                        order.getId().toString()
-                ));
+        if (order.getStatus() == OrderStatus.CREATED) {
+            for (OrderItem item : sortedItems(order)) {
+                inventoryService.releaseReservation(item.getProductId(), item.getQuantity(), order.getId());
             }
         }
+        // Confirmed orders already consumed their reservation; returning stock is a separate returns flow.
         order.cancel();
         return orderRepository.save(order);
+    }
+
+    private List<OrderItem> sortedItems(Order order) {
+        return order.getItems().stream()
+                .sorted(Comparator.comparing(OrderItem::getProductId))
+                .toList();
+    }
+
+    private String normalizeIdempotencyKey(String key) {
+        if (key == null) {
+            return null;
+        }
+        String trimmed = key.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 }

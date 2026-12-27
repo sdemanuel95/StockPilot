@@ -1,22 +1,12 @@
 package com.stockpilot.inventory.web;
 
-import com.stockpilot.catalog.service.ProductNotFoundException;
-import com.stockpilot.catalog.service.ProductService;
 import com.stockpilot.inventory.domain.InventoryBalance;
-import com.stockpilot.inventory.domain.InventoryMovement;
-import com.stockpilot.inventory.repository.InventoryBalanceRepository;
-import com.stockpilot.inventory.repository.InventoryMovementRepository;
-import com.stockpilot.inventory.service.InsufficientStockException;
-import com.stockpilot.inventory.service.InventoryAlreadyInitializedException;
-import com.stockpilot.inventory.service.InventoryNotInitializedException;
 import com.stockpilot.inventory.service.InventoryService;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.http.ResponseEntity;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;

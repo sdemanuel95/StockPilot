@@ -34,6 +34,12 @@ public class InventoryMovement {
     @Column(name = "new_balance", nullable = false, updatable = false)
     private long newBalance;
 
+    @Column(name = "previous_reserved", nullable = false, updatable = false)
+    private long previousReserved;
+
+    @Column(name = "new_reserved", nullable = false, updatable = false)
+    private long newReserved;
+
     @Column(name = "reason", updatable = false, length = 500)
     private String reason;
 
@@ -47,13 +53,16 @@ public class InventoryMovement {
     }
 
     private InventoryMovement(UUID id, UUID productId, MovementType movementType, long quantity,
-                              long previousBalance, long newBalance, String reason, String reference, Instant createdAt) {
+                              long previousBalance, long newBalance, long previousReserved, long newReserved,
+                              String reason, String reference, Instant createdAt) {
         this.id = id;
         this.productId = productId;
         this.movementType = movementType;
         this.quantity = quantity;
         this.previousBalance = previousBalance;
         this.newBalance = newBalance;
+        this.previousReserved = previousReserved;
+        this.newReserved = newReserved;
         this.reason = reason;
         this.reference = reference;
         this.createdAt = createdAt;
@@ -61,8 +70,15 @@ public class InventoryMovement {
 
     public static InventoryMovement of(UUID productId, MovementType movementType, long quantity,
                                        long previousBalance, long newBalance, String reason, String reference) {
+        return of(productId, movementType, quantity, previousBalance, newBalance, 0L, 0L, reason, reference);
+    }
+
+    public static InventoryMovement of(UUID productId, MovementType movementType, long quantity,
+                                       long previousBalance, long newBalance, long previousReserved, long newReserved,
+                                       String reason, String reference) {
         return new InventoryMovement(UUID.randomUUID(), productId, movementType, quantity,
-                previousBalance, newBalance, normalize(reason), normalize(reference), Instant.now());
+                previousBalance, newBalance, previousReserved, newReserved,
+                normalize(reason), normalize(reference), Instant.now());
     }
 
     private static String normalize(String value) {
@@ -79,6 +95,8 @@ public class InventoryMovement {
     public long getQuantity() { return quantity; }
     public long getPreviousBalance() { return previousBalance; }
     public long getNewBalance() { return newBalance; }
+    public long getPreviousReserved() { return previousReserved; }
+    public long getNewReserved() { return newReserved; }
     public String getReason() { return reason; }
     public String getReference() { return reference; }
     public Instant getCreatedAt() { return createdAt; }

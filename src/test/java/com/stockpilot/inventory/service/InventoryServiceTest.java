@@ -179,6 +179,115 @@ class InventoryServiceTest {
     }
 
     @Test
+    void reserveIncreasesReservedAndRecordsMovement() {
+        UUID productId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        Instant now = Instant.now();
+        InventoryBalance balance = new InventoryBalance(UUID.randomUUID(), productId, 10, 2, now, now);
+        when(productService.existsById(productId)).thenReturn(true);
+        when(balanceRepository.findByProductIdForUpdate(productId)).thenReturn(Optional.of(balance));
+
+        InventoryBalance result = service.reserve(productId, 5, orderId);
+
+        assertThat(result.getQuantity()).isEqualTo(10L);
+        assertThat(result.getReservedQuantity()).isEqualTo(7L);
+        assertThat(result.getAvailableQuantity()).isEqualTo(3L);
+        ArgumentCaptor<InventoryMovement> captor = ArgumentCaptor.forClass(InventoryMovement.class);
+        verify(movementRepository).save(captor.capture());
+        assertThat(captor.getValue().getMovementType()).isEqualTo(MovementType.RESERVATION);
+        assertThat(captor.getValue().getPreviousBalance()).isEqualTo(10L);
+        assertThat(captor.getValue().getNewBalance()).isEqualTo(10L);
+        assertThat(captor.getValue().getPreviousReserved()).isEqualTo(2L);
+        assertThat(captor.getValue().getNewReserved()).isEqualTo(7L);
+        assertThat(captor.getValue().getReference()).isEqualTo(orderId.toString());
+    }
+
+    @Test
+    void reserveRejectsWhenAvailableIsInsufficient() {
+        UUID productId = UUID.randomUUID();
+        Instant now = Instant.now();
+        InventoryBalance balance = new InventoryBalance(UUID.randomUUID(), productId, 10, 8, now, now);
+        when(productService.existsById(productId)).thenReturn(true);
+        when(balanceRepository.findByProductIdForUpdate(productId)).thenReturn(Optional.of(balance));
+
+        assertThatThrownBy(() -> service.reserve(productId, 3, UUID.randomUUID()))
+                .isInstanceOf(InsufficientStockException.class);
+        assertThat(balance.getReservedQuantity()).isEqualTo(8L);
+        verify(balanceRepository, never()).save(any());
+        verify(movementRepository, never()).save(any());
+    }
+
+    @Test
+    void consumeReservationReducesPhysicalAndReserved() {
+        UUID productId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        Instant now = Instant.now();
+        InventoryBalance balance = new InventoryBalance(UUID.randomUUID(), productId, 10, 5, now, now);
+        when(productService.existsById(productId)).thenReturn(true);
+        when(balanceRepository.findByProductIdForUpdate(productId)).thenReturn(Optional.of(balance));
+
+        InventoryBalance result = service.consumeReservation(productId, 5, orderId);
+
+        assertThat(result.getQuantity()).isEqualTo(5L);
+        assertThat(result.getReservedQuantity()).isEqualTo(0L);
+        assertThat(result.getAvailableQuantity()).isEqualTo(5L);
+        ArgumentCaptor<InventoryMovement> captor = ArgumentCaptor.forClass(InventoryMovement.class);
+        verify(movementRepository).save(captor.capture());
+        assertThat(captor.getValue().getMovementType()).isEqualTo(MovementType.RESERVATION_CONSUME);
+        assertThat(captor.getValue().getPreviousBalance()).isEqualTo(10L);
+        assertThat(captor.getValue().getNewBalance()).isEqualTo(5L);
+        assertThat(captor.getValue().getPreviousReserved()).isEqualTo(5L);
+        assertThat(captor.getValue().getNewReserved()).isEqualTo(0L);
+    }
+
+    @Test
+    void consumeReservationRejectsMissingHold() {
+        UUID productId = UUID.randomUUID();
+        Instant now = Instant.now();
+        InventoryBalance balance = new InventoryBalance(UUID.randomUUID(), productId, 10, 2, now, now);
+        when(productService.existsById(productId)).thenReturn(true);
+        when(balanceRepository.findByProductIdForUpdate(productId)).thenReturn(Optional.of(balance));
+
+        assertThatThrownBy(() -> service.consumeReservation(productId, 5, UUID.randomUUID()))
+                .isInstanceOf(InvalidReservationException.class);
+        verify(movementRepository, never()).save(any());
+    }
+
+    @Test
+    void releaseReservationReducesReservedOnly() {
+        UUID productId = UUID.randomUUID();
+        UUID orderId = UUID.randomUUID();
+        Instant now = Instant.now();
+        InventoryBalance balance = new InventoryBalance(UUID.randomUUID(), productId, 10, 5, now, now);
+        when(productService.existsById(productId)).thenReturn(true);
+        when(balanceRepository.findByProductIdForUpdate(productId)).thenReturn(Optional.of(balance));
+
+        InventoryBalance result = service.releaseReservation(productId, 5, orderId);
+
+        assertThat(result.getQuantity()).isEqualTo(10L);
+        assertThat(result.getReservedQuantity()).isEqualTo(0L);
+        assertThat(result.getAvailableQuantity()).isEqualTo(10L);
+        ArgumentCaptor<InventoryMovement> captor = ArgumentCaptor.forClass(InventoryMovement.class);
+        verify(movementRepository).save(captor.capture());
+        assertThat(captor.getValue().getMovementType()).isEqualTo(MovementType.RESERVATION_RELEASE);
+        assertThat(captor.getValue().getPreviousReserved()).isEqualTo(5L);
+        assertThat(captor.getValue().getNewReserved()).isEqualTo(0L);
+    }
+
+    @Test
+    void releaseReservationRejectsMissingHold() {
+        UUID productId = UUID.randomUUID();
+        Instant now = Instant.now();
+        InventoryBalance balance = new InventoryBalance(UUID.randomUUID(), productId, 10, 2, now, now);
+        when(productService.existsById(productId)).thenReturn(true);
+        when(balanceRepository.findByProductIdForUpdate(productId)).thenReturn(Optional.of(balance));
+
+        assertThatThrownBy(() -> service.releaseReservation(productId, 5, UUID.randomUUID()))
+                .isInstanceOf(InvalidReservationException.class);
+        verify(movementRepository, never()).save(any());
+    }
+
+    @Test
     void getBalanceRejectsMissingProduct() {
         UUID productId = UUID.randomUUID();
         when(productService.existsById(productId)).thenReturn(false);

@@ -24,6 +24,9 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -49,7 +52,7 @@ class OrderControllerTest {
         UUID customerId = UUID.randomUUID();
         UUID productId = UUID.randomUUID();
         Order order = sampleOrder(customerId, productId);
-        when(orderService.create(any(CreateOrderRequest.class))).thenReturn(order);
+        when(orderService.create(any(CreateOrderRequest.class), nullable(String.class))).thenReturn(order);
 
         CreateOrderRequest request = new CreateOrderRequest(customerId,
                 List.of(new CreateOrderItemRequest(productId, 2)));
@@ -61,6 +64,25 @@ class OrderControllerTest {
                 .andExpect(jsonPath("$.status").value("CREATED"))
                 .andExpect(jsonPath("$.totalAmount").value(20.00))
                 .andExpect(jsonPath("$.items[0].productSku").value("SKU-1"));
+    }
+
+    @Test
+    void createForwardsIdempotencyKey() throws Exception {
+        UUID customerId = UUID.randomUUID();
+        UUID productId = UUID.randomUUID();
+        Order order = sampleOrder(customerId, productId);
+        when(orderService.create(any(CreateOrderRequest.class), eq("idem-123"))).thenReturn(order);
+
+        CreateOrderRequest request = new CreateOrderRequest(customerId,
+                List.of(new CreateOrderItemRequest(productId, 2)));
+        mockMvc.perform(post("/api/v1/orders")
+                        .header("Idempotency-Key", "idem-123")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(order.getId().toString()));
+
+        verify(orderService).create(any(CreateOrderRequest.class), eq("idem-123"));
     }
 
     @Test

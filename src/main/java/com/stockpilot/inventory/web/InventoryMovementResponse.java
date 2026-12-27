@@ -13,6 +13,8 @@ public record InventoryMovementResponse(
         long quantity,
         long previousBalance,
         long newBalance,
+        long previousReserved,
+        long newReserved,
         String reason,
         String reference,
         Instant createdAt
@@ -25,6 +27,8 @@ public record InventoryMovementResponse(
                 movement.getQuantity(),
                 movement.getPreviousBalance(),
                 movement.getNewBalance(),
+                movement.getPreviousReserved(),
+                movement.getNewReserved(),
                 movement.getReason(),
                 movement.getReference(),
                 movement.getCreatedAt()

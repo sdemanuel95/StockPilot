@@ -7,6 +7,7 @@ import com.stockpilot.customer.service.DuplicateCustomerEmailException;
 import com.stockpilot.inventory.service.InsufficientStockException;
 import com.stockpilot.inventory.service.InventoryAlreadyInitializedException;
 import com.stockpilot.inventory.service.InventoryNotInitializedException;
+import com.stockpilot.inventory.service.InvalidReservationException;
 import com.stockpilot.inventory.service.InventoryStockAlreadyExistsException;
 import com.stockpilot.inventory.service.InventoryStockNotFoundException;
 import com.stockpilot.order.service.CustomerNotActiveException;
@@ -79,6 +80,11 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.CONFLICT, "INSUFFICIENT_STOCK", ex.getMessage(), request, List.of());
     }
 
+    @ExceptionHandler(InvalidReservationException.class)
+    public ResponseEntity<ApiErrorResponse> handleInvalidReservation(InvalidReservationException ex, HttpServletRequest request) {
+        return build(HttpStatus.CONFLICT, "INVALID_RESERVATION_STATE", ex.getMessage(), request, List.of());
+    }
+
     @ExceptionHandler(OrderNotFoundException.class)
     public ResponseEntity<ApiErrorResponse> handleOrderNotFound(OrderNotFoundException ex, HttpServletRequest request) {
         return build(HttpStatus.NOT_FOUND, "ORDER_NOT_FOUND", ex.getMessage(), request, List.of());
@@ -129,6 +135,10 @@ public class GlobalExceptionHandler {
         }
         if (lower.contains("uk_catalog_product_sku")) {
             return build(HttpStatus.CONFLICT, "DUPLICATE_SKU", "Product SKU already exists", request, List.of());
+        }
+        if (lower.contains("uk_orders_idempotency_key")) {
+            return build(HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_CONFLICT",
+                    "Idempotency-Key is already being processed", request, List.of());
         }
         log.warn("Data integrity violation on {} {}", request.getMethod(), request.getRequestURI(), ex);
         return build(HttpStatus.CONFLICT, "DATA_INTEGRITY_VIOLATION", "Request conflicts with existing data", request, List.of());

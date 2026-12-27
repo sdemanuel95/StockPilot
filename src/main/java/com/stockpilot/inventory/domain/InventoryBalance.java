@@ -23,6 +23,9 @@ public class InventoryBalance {
     @Column(name = "quantity", nullable = false)
     private long quantity;
 
+    @Column(name = "reserved_quantity", nullable = false)
+    private long reservedQuantity;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
 
@@ -37,16 +40,26 @@ public class InventoryBalance {
     }
 
     public InventoryBalance(UUID id, UUID productId, long quantity, Instant createdAt, Instant updatedAt) {
+        this(id, productId, quantity, 0L, createdAt, updatedAt);
+    }
+
+    public InventoryBalance(UUID id, UUID productId, long quantity, long reservedQuantity,
+                            Instant createdAt, Instant updatedAt) {
         this.id = id;
         this.productId = productId;
         this.quantity = quantity;
+        this.reservedQuantity = reservedQuantity;
         this.createdAt = createdAt;
         this.updatedAt = updatedAt;
     }
 
     public static InventoryBalance initialize(UUID productId, long initialQuantity) {
         Instant now = Instant.now();
-        return new InventoryBalance(UUID.randomUUID(), productId, initialQuantity, now, now);
+        return new InventoryBalance(UUID.randomUUID(), productId, initialQuantity, 0L, now, now);
+    }
+
+    public long getAvailableQuantity() {
+        return quantity - reservedQuantity;
     }
 
     public void increase(long amount) {
@@ -63,7 +76,36 @@ public class InventoryBalance {
         this.updatedAt = Instant.now();
     }
 
-    /** Compatibility helper for existing order module usage. */
+    public void reserve(long amount) {
+        if (amount <= 0) {
+            throw new IllegalArgumentException("reservation quantity must be positive");
+        }
+        if (getAvailableQuantity() < amount) {
+            throw new IllegalArgumentException("insufficient available quantity");
+        }
+        this.reservedQuantity = this.reservedQuantity + amount;
+        this.updatedAt = Instant.now();
+    }
+
+    public void releaseReservation(long amount) {
+        requireReserved(amount);
+        this.reservedQuantity = this.reservedQuantity - amount;
+        this.updatedAt = Instant.now();
+    }
+
+    public void consumeReservation(long amount) {
+        requireReserved(amount);
+        decrease(amount);
+        this.reservedQuantity = this.reservedQuantity - amount;
+    }
+
+    private void requireReserved(long amount) {
+        if (amount <= 0 || this.reservedQuantity < amount) {
+            throw new IllegalStateException("reserved quantity is lower than requested amount");
+        }
+    }
+
+    /** Compatibility helper for legacy stock adjustment usage. */
     public void adjust(int delta) {
         if (delta >= 0) {
             increase(delta);
@@ -75,6 +117,7 @@ public class InventoryBalance {
     public UUID getId() { return id; }
     public UUID getProductId() { return productId; }
     public long getQuantity() { return quantity; }
+    public long getReservedQuantity() { return reservedQuantity; }
     /** Compatibility alias. */
     public int getQuantityOnHand() { return Math.toIntExact(quantity); }
     public Instant getCreatedAt() { return createdAt; }

@@ -4,24 +4,24 @@ StockPilot is an enterprise-oriented order and inventory management API for a fi
 
 ## Current Status
 
-**Stage:** Catalog + Inventory + Customer + Order vertical slices (Stage 2 catalog rules and Stage 3 movement history implemented)
+**Stage:** Catalog + Inventory + Customer + Order vertical slices (Stage 2 catalog rules, Stage 3 movement history, and Stage 4 stock reservations implemented)
 
 Implemented:
 - Spring Boot application skeleton (Java 21, Maven)
 - Modular monolith package structure by business domain
 - PostgreSQL configuration via environment variables
-- Flyway migrations (baseline + catalog + inventory + customer + order schema + catalog/inventory constraints and movement history)
+- Flyway migrations (baseline + catalog + inventory + customer + order schema + catalog constraints, movement history, and stock reservations)
 - Docker Compose configuration for local PostgreSQL
 - Health endpoint: `GET /api/v1/health` (+ Actuator health)
 - Catalog module: Product CRUD API (`/api/v1/products`) with DTO validation, status lifecycle, optional filters, pagination, and a consistent API error contract
-- Inventory module: balance + append-only movement history (`/api/v1/inventory/products/{productId}`), receipt/adjustment flows, pessimistic locking, and legacy `/api/v1/inventory/stocks` compatibility
+- Inventory module: balance + append-only movement history (`/api/v1/inventory/products/{productId}`), receipts, adjustments, stock reservations, pessimistic locking, and legacy `/api/v1/inventory/stocks` compatibility
 - Customer module: customer CRUD API (`/api/v1/customers`) with unique email validation and pagination
-- Order module: order creation, confirmation, cancellation, stock reservation/restoration, and price snapshots (`/api/v1/orders`)
+- Order module: order creation with stock holds, confirmation, cancellation, idempotency key, and price snapshots (`/api/v1/orders`)
 - OpenAPI UI (springdoc)
 - GitHub Actions CI (`mvn -B verify` on push/PR to `main`)
 - Automated tests: unit, web-slice, and Testcontainers-based PostgreSQL integration (including concurrent stock updates)
 
-Not implemented yet (planned): authentication/authorization (Spring Security/JWT), stock reservations/holds for order placement, idempotency keys, messaging, caching, observability refinements, and distributed-system concerns.
+Not implemented yet (planned): authentication/authorization (Spring Security/JWT), returns/restock flow for confirmed orders, OpenAPI contract refinements, messaging, caching, observability refinements, and distributed-system concerns.
 
 ## Technology Stack
 
@@ -170,8 +170,8 @@ curl -X PATCH http://localhost:8080/api/v1/products/{id}/status \
 The Inventory module tracks the current balance per product and an append-only movement history. **Every stock modification creates a movement in the same database transaction** (no balance change without trace).
 
 Domain:
-- `InventoryBalance`: one row per product (`productId` unique), current `quantity` (BIGINT, never negative), timestamps, `version`.
-- `InventoryMovement` (immutable history): `movementType` (`INITIALIZATION`, `RECEIPT`, `ADJUSTMENT_INCREASE`, `ADJUSTMENT_DECREASE`), positive `quantity`, `previousBalance`, `newBalance`, optional `reason/reference`, `createdAt`.
+- `InventoryBalance`: one row per product (`productId` unique), physical `quantity` (BIGINT, never negative), `reservedQuantity` (holds for `CREATED` orders, never greater than `quantity`), `availableQuantity = quantity - reservedQuantity`, timestamps, `version`.
+- `InventoryMovement` (immutable history): `movementType` (`INITIALIZATION`, `RECEIPT`, `ADJUSTMENT_INCREASE`, `ADJUSTMENT_DECREASE`, `RESERVATION`, `RESERVATION_CONSUME`, `RESERVATION_RELEASE`), positive `quantity`, `previousBalance`/`newBalance` (physical), `previousReserved`/`newReserved`, optional `reason/reference`, `createdAt`.
 
 Initialize inventory (once per product, 201):
 
@@ -204,7 +204,7 @@ curl http://localhost:8080/api/v1/inventory/products/{productId}
 curl "http://localhost:8080/api/v1/inventory/products/{productId}/movements?page=0&size=20&sort=createdAt,desc"
 ```
 
-Business rules: product must exist; inventory initialized once; quantities > 0; decrease cannot produce negative balance; movements are append-only (no update/delete) and written in the same transaction as the balance change. Concurrent updates are serialized with `SELECT ... FOR UPDATE` on the balance row, with DB unique/check constraints as final authority. Errors use the existing contract (`PRODUCT_NOT_FOUND`, `INVENTORY_NOT_INITIALIZED`, `INVENTORY_ALREADY_INITIALIZED`, `INSUFFICIENT_STOCK`, `VALIDATION_ERROR`).
+Business rules: product must exist; inventory initialized once; quantities > 0; manual decrease cannot consume reserved stock; movements are append-only (no update/delete) and written in the same transaction as the balance change. Concurrent updates (including order reservations) are serialized with `SELECT ... FOR UPDATE` on the balance row, with DB unique/check constraints (`reserved_quantity <= quantity`) as final authority. Errors use the existing contract (`PRODUCT_NOT_FOUND`, `INVENTORY_NOT_INITIALIZED`, `INVENTORY_ALREADY_INITIALIZED`, `INSUFFICIENT_STOCK`, `INVALID_RESERVATION_STATE`, `VALIDATION_ERROR`).
 
 Legacy compatibility endpoints remain available and delegate to the same balance/movement service: `POST /api/v1/inventory/stocks`, `GET /api/v1/inventory/stocks/{productId}`, `POST /api/v1/inventory/stocks/{productId}/adjustments`. They keep their original error codes (`INVENTORY_STOCK_NOT_FOUND`, `INVENTORY_STOCK_ALREADY_EXISTS`).
 
@@ -225,11 +225,12 @@ curl -X DELETE http://localhost:8080/api/v1/customers/{id}
 
 ### Orders (`/api/v1/orders`)
 
-An order starts as `CREATED`. Confirming it atomically checks and deducts stock for every item. Cancelling a confirmed order restores stock. Product price, SKU and name are snapshotted on the order items.
+An order starts as `CREATED` and **reserves** (`RESERVATION` movement) the requested stock atomically at creation: physical `quantity` stays the same while `reservedQuantity` increases and `availableQuantity` decreases. Confirming it converts the hold into a physical deduction (`RESERVATION_CONSUME`). Cancelling a `CREATED` order releases the hold (`RESERVATION_RELEASE`); cancelling a `CONFIRMED` order does not restore stock (returns/restock are a separate flow). Product price, SKU and name are snapshotted on the order items.
 
 ```bash
 curl -X POST http://localhost:8080/api/v1/orders \
   -H "Content-Type: application/json" \
+  -H "Idempotency-Key: order-2026-0001" \
   -d '{"customerId":"<customer-uuid>","items":[{"productId":"<product-uuid>","quantity":3}]}'
 
 curl http://localhost:8080/api/v1/orders/{id}
@@ -239,7 +240,7 @@ curl -X POST http://localhost:8080/api/v1/orders/{id}/confirm
 curl -X POST http://localhost:8080/api/v1/orders/{id}/cancel
 ```
 
-Order business rules: only active customers and active products can be used, duplicate products in one order are rejected, insufficient stock returns `INSUFFICIENT_STOCK`, and invalid state transitions return `INVALID_ORDER_STATE`.
+Order business rules: only active customers and active products can be used, duplicate products in one order are rejected, insufficient available stock returns `INSUFFICIENT_STOCK` (no reservation is made), and invalid state transitions return `INVALID_ORDER_STATE`. The optional `Idempotency-Key` header (max 100 chars) makes retries of order creation return the original order without double-reserving; a simultaneous race on the same key returns `IDEMPOTENCY_KEY_CONFLICT` and can be retried.
 
 Validation and business errors return a structured error response (`code`, `message`, `details`, `path`, `timestamp`).
 
@@ -265,6 +266,7 @@ mvn clean package
 - [x] Customer module: customer management
 - [x] Order module: order lifecycle and business rules
 - [x] Stock movement history / audit trail
+- [x] Stock reservations (holds) and order creation idempotency
 - [ ] OpenAPI refinements and explicit API contracts
 - [x] CI pipeline (GitHub Actions)
 - [ ] Observability (metrics, structured logging)

@@ -28,6 +28,9 @@ public class Order {
     @Column(name = "customer_id", nullable = false, updatable = false)
     private UUID customerId;
 
+    @Column(name = "idempotency_key", length = 100, updatable = false)
+    private String idempotencyKey;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
     private OrderStatus status;
@@ -47,9 +50,10 @@ public class Order {
     protected Order() {
     }
 
-    private Order(UUID id, UUID customerId, Instant createdAt) {
+    private Order(UUID id, UUID customerId, String idempotencyKey, Instant createdAt) {
         this.id = id;
         this.customerId = customerId;
+        this.idempotencyKey = idempotencyKey;
         this.status = OrderStatus.CREATED;
         this.totalAmount = BigDecimal.ZERO.setScale(2);
         this.createdAt = createdAt;
@@ -57,7 +61,11 @@ public class Order {
     }
 
     public static Order create(UUID customerId) {
-        return new Order(UUID.randomUUID(), customerId, Instant.now());
+        return create(customerId, null);
+    }
+
+    public static Order create(UUID customerId, String idempotencyKey) {
+        return new Order(UUID.randomUUID(), customerId, idempotencyKey, Instant.now());
     }
 
     public void addItem(OrderItem item) {
@@ -94,6 +102,7 @@ public class Order {
 
     public UUID getId() { return id; }
     public UUID getCustomerId() { return customerId; }
+    public String getIdempotencyKey() { return idempotencyKey; }
     public OrderStatus getStatus() { return status; }
     public BigDecimal getTotalAmount() { return totalAmount; }
     public Instant getCreatedAt() { return createdAt; }
