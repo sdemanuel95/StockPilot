@@ -1,7 +1,14 @@
 package com.stockpilot.inventory.web;
 
+import com.stockpilot.infrastructure.web.ApiErrorResponse;
 import com.stockpilot.inventory.domain.InventoryBalance;
 import com.stockpilot.inventory.service.InventoryService;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -22,6 +29,15 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/inventory")
+@Tag(name = "Inventory")
+@ApiResponses({
+        @ApiResponse(responseCode = "400", description = "Invalid request or validation error",
+                content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))),
+        @ApiResponse(responseCode = "404", description = "Product or inventory not initialized",
+                content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))),
+        @ApiResponse(responseCode = "409", description = "Already initialized, insufficient stock or invalid reservation",
+                content = @Content(schema = @Schema(implementation = ApiErrorResponse.class)))
+})
 public class InventoryController {
 
     private final InventoryService inventoryService;
@@ -30,6 +46,7 @@ public class InventoryController {
         this.inventoryService = inventoryService;
     }
 
+    @Operation(summary = "Initialize inventory", description = "Creates the balance and one INITIALIZATION movement; allowed once per product")
     @PostMapping("/products/{productId}/initialize")
     public ResponseEntity<InventoryBalanceResponse> initialize(@PathVariable UUID productId,
                                                                @Valid @RequestBody InitializeInventoryRequest request,
@@ -58,6 +75,7 @@ public class InventoryController {
         return ResponseEntity.ok(InventoryBalanceResponse.from(inventoryService.getBalance(productId)));
     }
 
+    @Operation(summary = "Get movement history", description = "Paged append-only audit trail, newest first by default")
     @GetMapping("/products/{productId}/movements")
     public ResponseEntity<PagedModel<InventoryMovementResponse>> getMovements(
             @PathVariable UUID productId,

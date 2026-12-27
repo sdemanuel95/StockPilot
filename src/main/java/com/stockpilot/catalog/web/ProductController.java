@@ -3,6 +3,13 @@ package com.stockpilot.catalog.web;
 import com.stockpilot.catalog.domain.Product;
 import com.stockpilot.catalog.domain.ProductStatus;
 import com.stockpilot.catalog.service.ProductService;
+import com.stockpilot.infrastructure.web.ApiErrorResponse;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -25,6 +32,15 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/products")
+@Tag(name = "Catalog")
+@ApiResponses({
+        @ApiResponse(responseCode = "400", description = "Invalid request or validation error",
+                content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))),
+        @ApiResponse(responseCode = "404", description = "Product not found",
+                content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))),
+        @ApiResponse(responseCode = "409", description = "Duplicate SKU",
+                content = @Content(schema = @Schema(implementation = ApiErrorResponse.class)))
+})
 public class ProductController {
 
     private final ProductService productService;
@@ -62,6 +78,7 @@ public class ProductController {
         return ResponseEntity.ok(ProductResponse.from(updated));
     }
 
+    @Operation(summary = "Change product status", description = "Activate or deactivate a product without deleting it")
     @PatchMapping("/{id}/status")
     public ResponseEntity<ProductResponse> changeStatus(@PathVariable UUID id,
                                                         @Valid @RequestBody ChangeProductStatusRequest request) {

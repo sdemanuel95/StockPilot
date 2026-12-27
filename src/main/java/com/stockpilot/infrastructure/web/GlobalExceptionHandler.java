@@ -153,6 +153,9 @@ public class GlobalExceptionHandler {
     private ResponseEntity<ApiErrorResponse> build(HttpStatus status, String code, String message,
                                                    HttpServletRequest request,
                                                    List<ApiErrorResponse.FieldErrorDetail> details) {
+        if (status.is4xxClientError()) {
+            log.debug("api_error method={} path={} code={}", request.getMethod(), request.getRequestURI(), code);
+        }
         ApiErrorResponse body = ApiErrorResponse.of(
                 status.value(),
                 status.getReasonPhrase(),

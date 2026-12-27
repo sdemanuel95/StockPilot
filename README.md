@@ -4,7 +4,7 @@ StockPilot is an enterprise-oriented order and inventory management API for a fi
 
 ## Current Status
 
-**Stage:** Catalog + Inventory + Customer + Order vertical slices (Stage 2 catalog rules, Stage 3 movement history, and Stage 4 stock reservations implemented)
+**Stage:** Catalog + Inventory + Customer + Order vertical slices (Stage 2 catalog rules, Stage 3 movement history, Stage 4 stock reservations, and Stage 5 OpenAPI/observability implemented)
 
 Implemented:
 - Spring Boot application skeleton (Java 21, Maven)
@@ -17,11 +17,12 @@ Implemented:
 - Inventory module: balance + append-only movement history (`/api/v1/inventory/products/{productId}`), receipts, adjustments, stock reservations, pessimistic locking, and legacy `/api/v1/inventory/stocks` compatibility
 - Customer module: customer CRUD API (`/api/v1/customers`) with unique email validation and pagination
 - Order module: order creation with stock holds, confirmation, cancellation, idempotency key, and price snapshots (`/api/v1/orders`)
-- OpenAPI UI (springdoc)
+- OpenAPI contract (springdoc with explicit tags, schemas, examples, error responses, and `Idempotency-Key` documentation)
+- Observability: `X-Request-Id` correlation in structured logs, HTTP request access log, and Actuator health/info/metrics
 - GitHub Actions CI (`mvn -B verify` on push/PR to `main`)
 - Automated tests: unit, web-slice, and Testcontainers-based PostgreSQL integration (including concurrent stock updates)
 
-Not implemented yet (planned): authentication/authorization (Spring Security/JWT), returns/restock flow for confirmed orders, OpenAPI contract refinements, messaging, caching, observability refinements, and distributed-system concerns.
+Not implemented yet (planned): authentication/authorization (Spring Security/JWT), returns/restock flow for confirmed orders, messaging, caching, and distributed-system concerns.
 
 ## Technology Stack
 
@@ -116,17 +117,23 @@ The API will be available at `http://localhost:8080` by default.
 
 ## API Endpoints
 
-### Health
+### Health and Observability
 
 ```bash
 curl http://localhost:8080/api/v1/health
 curl http://localhost:8080/actuator/health
+curl http://localhost:8080/actuator/info
+curl http://localhost:8080/actuator/metrics/http.server.requests
 ```
+
+Every HTTP response includes an `X-Request-Id` header. Clients may send their own `X-Request-Id` (1–64 chars from `[A-Za-z0-9._-]`); otherwise a UUID is generated. The value is attached to the logging MDC (`requestId`) for all logs in that request, and each request emits a structured completion line (`http_request method=... uri=... status=... durationMs=...`) using the Logback pattern in `src/main/resources/logback-spring.xml`.
 
 ### OpenAPI
 
 - Swagger UI: `http://localhost:8080/swagger-ui/index.html`
 - OpenAPI JSON: `http://localhost:8080/v3/api-docs`
+
+The generated contract documents all endpoints with tags (`Catalog`, `Inventory`, `Inventory (Legacy)`, `Customers`, `Orders`, `System`), request/response schemas with examples, shared `ApiErrorResponse` error codes, and the optional `Idempotency-Key` header on order creation.
 
 ### Products (`/api/v1/products`)
 
@@ -267,9 +274,9 @@ mvn clean package
 - [x] Order module: order lifecycle and business rules
 - [x] Stock movement history / audit trail
 - [x] Stock reservations (holds) and order creation idempotency
-- [ ] OpenAPI refinements and explicit API contracts
+- [x] OpenAPI refinements and explicit API contracts
 - [x] CI pipeline (GitHub Actions)
-- [ ] Observability (metrics, structured logging)
+- [x] Observability (metrics, structured logging, request correlation)
 - [ ] Security (Spring Security, JWT) -> later stage
 - [ ] Messaging / caching / distributed concerns -> later stage
 

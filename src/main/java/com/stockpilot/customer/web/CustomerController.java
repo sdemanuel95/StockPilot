@@ -2,6 +2,12 @@ package com.stockpilot.customer.web;
 
 import com.stockpilot.customer.domain.Customer;
 import com.stockpilot.customer.service.CustomerService;
+import com.stockpilot.infrastructure.web.ApiErrorResponse;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
@@ -23,6 +29,15 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/customers")
+@Tag(name = "Customers")
+@ApiResponses({
+        @ApiResponse(responseCode = "400", description = "Invalid request or validation error",
+                content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))),
+        @ApiResponse(responseCode = "404", description = "Customer not found",
+                content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))),
+        @ApiResponse(responseCode = "409", description = "Duplicate email",
+                content = @Content(schema = @Schema(implementation = ApiErrorResponse.class)))
+})
 public class CustomerController {
 
     private final CustomerService customerService;

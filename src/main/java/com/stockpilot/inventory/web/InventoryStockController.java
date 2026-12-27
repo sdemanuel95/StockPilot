@@ -1,7 +1,13 @@
 package com.stockpilot.inventory.web;
 
+import com.stockpilot.infrastructure.web.ApiErrorResponse;
 import com.stockpilot.inventory.domain.InventoryBalance;
 import com.stockpilot.inventory.service.InventoryStockService;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -17,6 +23,15 @@ import java.util.UUID;
 
 @RestController
 @RequestMapping("/api/v1/inventory/stocks")
+@Tag(name = "Inventory (Legacy)")
+@ApiResponses({
+        @ApiResponse(responseCode = "400", description = "Invalid request or validation error",
+                content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))),
+        @ApiResponse(responseCode = "404", description = "Product or stock not found",
+                content = @Content(schema = @Schema(implementation = ApiErrorResponse.class))),
+        @ApiResponse(responseCode = "409", description = "Already initialized or insufficient stock",
+                content = @Content(schema = @Schema(implementation = ApiErrorResponse.class)))
+})
 public class InventoryStockController {
 
     private final InventoryStockService inventoryStockService;
